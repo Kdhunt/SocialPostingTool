@@ -76,6 +76,10 @@ pnpm --filter @ward-comms/worker dev
 | Facebook | message contains `simulate-permanent-failure` | permanent |
 | Facebook | message contains `simulate-transient-failure` | transient |
 
+Campaign email is always sent through the site's own email account (the
+`SYSTEM_EMAIL_*` settings), with the ward's name as the sender; see
+"Campaign email" in `docs/providers.md`.
+
 Account verification and password-reset emails use a separate
 `OutboundMessage` outbox (`docs/account-email.md`), not `DeliveryRecipient`.
 

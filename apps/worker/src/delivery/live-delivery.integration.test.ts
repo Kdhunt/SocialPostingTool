@@ -1,8 +1,9 @@
 /**
  * Live-mode delivery against the real database and a fake SMTP server: the path production takes with
- * PROVIDER_MODE=live, from the stored (encrypted) ward credential through the SMTP adapter to the inbox. Also
- * checks that a provider failure or a thrown error always ends in a scheduled retry, never a row left in
- * "Sending" (which nothing reclaims). Fictional data only.
+ * PROVIDER_MODE=live. Campaign email goes through the site's own email account (SYSTEM_EMAIL_*), here pointed
+ * at the fake server, with the ward's name as the sender; wards store no email credentials. Also checks that a
+ * provider failure or a thrown error always ends in a scheduled retry, never a row left in "Sending" (which
+ * nothing reclaims). Fictional data only.
  */
 import { randomUUID } from 'node:crypto';
 import net from 'node:net';
@@ -11,12 +12,11 @@ import { createPrismaClient } from '@ward-comms/database';
 import type { ProviderSendResult } from '@ward-comms/domain';
 import { CHURCH_ACCOUNT_SUBSCRIPTIONS_URL } from '../providers/communication-footer.js';
 import { createDeliveryProviders, type CreateDeliveryProvidersOptions } from '../providers/create-delivery-providers.js';
-import { encryptProviderSecret } from '../providers/credentials/cipher.js';
+import type { LiveEmailCredentials } from '../providers/email/live-email.adapter.js';
 import { startFakeSmtpServer, type FakeSmtpServer } from '../providers/testing/fake-smtp-server.js';
 import { processDeliveryRecipient, type DeliveryProviders } from './process-delivery-recipient.js';
 
 const ENCRYPTION_KEY = 'fictional-provider-credentials-key-0123456789';
-const ACCOUNT_REFERENCE = 'maple-hollow-email';
 const MESSAGE = 'Fictional ward picnic this Saturday at 11am.';
 
 async function isDbAvailable(): Promise<boolean> {
@@ -33,7 +33,7 @@ async function isDbAvailable(): Promise<boolean> {
 
 const databaseAvailable = await isDbAvailable();
 
-describe.skipIf(!databaseAvailable)('live delivery through stored credentials', () => {
+describe.skipIf(!databaseAvailable)('live campaign email through the site’s email account', () => {
   const prisma = createPrismaClient();
   let smtp: FakeSmtpServer;
   let wardId = '';
@@ -43,8 +43,23 @@ describe.skipIf(!databaseAvailable)('live delivery through stored credentials', 
   let personId = '';
   const retries: Array<{ id: string; delayMs: number }> = [];
 
-  const liveProviders = (): DeliveryProviders =>
-    createDeliveryProviders({ mode: 'live', prisma, encryptionKey: ENCRYPTION_KEY } satisfies CreateDeliveryProvidersOptions);
+  let wardName = '';
+  const siteEmail = (port: number): LiveEmailCredentials => ({
+    provider: 'smtp',
+    host: '127.0.0.1',
+    port,
+    user: 'fictional-site-user',
+    pass: 'fictional-site-pass',
+    fromAddress: 'noreply@example.test',
+    secure: false,
+  });
+  const liveProviders = (port = smtp.port, site: LiveEmailCredentials | null = siteEmail(port)): DeliveryProviders =>
+    createDeliveryProviders({
+      mode: 'live',
+      prisma,
+      encryptionKey: ENCRYPTION_KEY,
+      siteEmail: site,
+    } satisfies CreateDeliveryProvidersOptions);
   const deps = (providers: DeliveryProviders): Parameters<typeof processDeliveryRecipient>[0] => ({
     prisma,
     providers,
@@ -52,27 +67,6 @@ describe.skipIf(!databaseAvailable)('live delivery through stored credentials', 
       retries.push({ id, delayMs });
     },
   });
-
-  async function storeSmtpCredential(port: number): Promise<void> {
-    const encryptedPayload = encryptProviderSecret(
-      JSON.stringify({
-        provider: 'smtp',
-        host: '127.0.0.1',
-        port,
-        user: 'fictional-smtp-user',
-        pass: 'fictional-smtp-pass',
-        fromAddress: 'maple-hollow@example.test',
-      }),
-      ENCRYPTION_KEY,
-    );
-    await prisma.providerCredential.upsert({
-      where: {
-        wardId_channel_providerAccountReference: { wardId, channel: 'Email', providerAccountReference: ACCOUNT_REFERENCE },
-      },
-      create: { wardId, channel: 'Email', providerAccountReference: ACCOUNT_REFERENCE, encryptedPayload },
-      update: { encryptedPayload },
-    });
-  }
 
   async function newRecipient(): Promise<string> {
     const recipient = await prisma.deliveryRecipient.create({
@@ -91,12 +85,13 @@ describe.skipIf(!databaseAvailable)('live delivery through stored credentials', 
   }
 
   beforeAll(async () => {
-    smtp = await startFakeSmtpServer({ credentials: { user: 'fictional-smtp-user', pass: 'fictional-smtp-pass' } });
+    smtp = await startFakeSmtpServer({ credentials: { user: 'fictional-site-user', pass: 'fictional-site-pass' } });
     await prisma.$connect();
     const ward = await prisma.ward.create({
       data: { name: `Fictional Live Delivery Ward ${randomUUID()}`, publicSlug: `w${randomUUID().replace(/-/g, '')}` },
     });
     wardId = ward.id;
+    wardName = ward.name;
     const campaign = await prisma.campaign.create({ data: { wardId, name: 'Fictional Live Campaign' } });
     const version = await prisma.campaignVersion.create({
       data: { campaignId: campaign.id, versionNumber: 1, baseMessage: MESSAGE },
@@ -122,10 +117,10 @@ describe.skipIf(!databaseAvailable)('live delivery through stored credentials', 
       data: { contactMethodId, status: 'Granted', grantedAt: new Date() },
     });
     const destination = await prisma.communicationDestination.create({
-      data: { wardId, name: 'Fictional ward newsletter', channel: 'Email', providerAccountReference: ACCOUNT_REFERENCE },
+      // As a ward clerk would create it: no provider account and no stored credential.
+      data: { wardId, name: 'Fictional ward newsletter', channel: 'Email' },
     });
     destinationId = destination.id;
-    await storeSmtpCredential(smtp.port);
   });
 
   afterAll(async () => {
@@ -139,7 +134,6 @@ describe.skipIf(!databaseAvailable)('live delivery through stored credentials', 
       await prisma.contactMethod.deleteMany({ where: { person: { wardId } } });
       await prisma.campaignVersion.deleteMany({ where: { campaign: { wardId } } });
       await prisma.campaign.deleteMany({ where: { wardId } });
-      await prisma.providerCredential.deleteMany({ where: { wardId } });
       await prisma.communicationDestination.deleteMany({ where: { wardId } });
       await prisma.person.deleteMany({ where: { wardId } });
       await prisma.ward.delete({ where: { id: wardId } });
@@ -147,7 +141,7 @@ describe.skipIf(!databaseAvailable)('live delivery through stored credentials', 
     await prisma.$disconnect();
   });
 
-  it('decrypts the ward’s SMTP credential and delivers exactly one email, even if the job runs twice', async () => {
+  it('sends through the site’s account with the ward as sender, exactly once even if the job runs twice', async () => {
     const recipientId = await newRecipient();
     const before = smtp.messages.length;
 
@@ -156,8 +150,9 @@ describe.skipIf(!databaseAvailable)('live delivery through stored credentials', 
 
     const received = smtp.messages.slice(before);
     expect(received).toHaveLength(1);
-    expect(received[0]?.authUser).toBe('fictional-smtp-user');
-    expect(received[0]?.from).toBe('maple-hollow@example.test');
+    expect(received[0]?.authUser).toBe('fictional-site-user');
+    expect(received[0]?.from).toBe('noreply@example.test');
+    expect(received[0]?.fromHeader).toBe(`"${wardName}" <noreply@example.test>`);
     expect(received[0]?.to).toEqual(['aaron.abernathy@example.test']);
     expect(received[0]?.body.startsWith(MESSAGE)).toBe(true);
     expect(received[0]?.body).toContain(CHURCH_ACCOUNT_SUBSCRIPTIONS_URL);
@@ -174,10 +169,9 @@ describe.skipIf(!databaseAvailable)('live delivery through stored credentials', 
 
   it('schedules a retry when the mail server is down, and delivers once it is back', async () => {
     const recipientId = await newRecipient();
-    await storeSmtpCredential(await unusedPort());
     retries.length = 0;
 
-    expect(await processDeliveryRecipient(deps(liveProviders()), recipientId)).toBe('retry_scheduled');
+    expect(await processDeliveryRecipient(deps(liveProviders(await unusedPort())), recipientId)).toBe('retry_scheduled');
     const afterFailure = await prisma.deliveryRecipient.findUniqueOrThrow({
       where: { id: recipientId },
       include: { attempts: true },
@@ -186,10 +180,24 @@ describe.skipIf(!databaseAvailable)('live delivery through stored credentials', 
     expect(afterFailure.attempts[0]).toMatchObject({ status: 'Failed', errorCode: 'provider_unavailable' });
     expect(retries).toEqual([{ id: recipientId, delayMs: expect.any(Number) as number }]);
 
-    await storeSmtpCredential(smtp.port);
     const before = smtp.messages.length;
     expect(await processDeliveryRecipient(deps(liveProviders()), recipientId)).toBe('sent');
     expect(smtp.messages.length - before).toBe(1);
+  });
+
+  it('fails clearly, without retrying, when the site’s email account is not set up', async () => {
+    const recipientId = await newRecipient();
+    retries.length = 0;
+
+    expect(await processDeliveryRecipient(deps(liveProviders(smtp.port, null)), recipientId)).toBe('dead_lettered');
+    const recipient = await prisma.deliveryRecipient.findUniqueOrThrow({
+      where: { id: recipientId },
+      include: { attempts: true },
+    });
+    expect(recipient.status).toBe('DeadLettered');
+    expect(recipient.attempts[0]).toMatchObject({ status: 'PermanentFailure', errorCode: 'credentials_expired' });
+    expect(recipient.attempts[0]?.errorMessage).toContain('site’s email account is not set up');
+    expect(retries).toHaveLength(0);
   });
 
   it('turns a provider that throws into a scheduled retry instead of leaving the row in Sending', async () => {

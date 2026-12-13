@@ -13,15 +13,35 @@ rows, so a new ward can receive setup mail before campaign credentials
 exist. `SYSTEM_EMAIL_MODE=simulated` (default) records a successful send
 without calling a provider. See `docs/account-email.md`.
 
-Campaign Email/SMS still use the modes below.
+## Campaign email: always the site's account
+
+Campaign email for every ward is sent through the same **site** email account
+(the `SYSTEM_EMAIL_*` settings above), never a ward's own login. Wards set up
+nothing for email. The sender shows the ward's name in front of the site
+address, for example `"Maple Hollow Ward" <noreply@wardcomms.online>`
+(`SiteEmailProviderAdapter`; the name is stripped of line breaks, quotes and
+angle brackets and capped at 70 characters).
+
+- Who is emailed is unchanged: consented email contacts of the campaign's
+  audiences, when an audience is linked to an active **Email destination**.
+  The destination needs no provider account reference. The campaign page
+  warns when no audience has one, because then nobody is emailed.
+- With `PROVIDER_MODE=live`, the send also needs `SYSTEM_EMAIL_MODE=live` and
+  working `SYSTEM_EMAIL_*` settings; otherwise each recipient fails with
+  `credentials_expired` ("The site's email account is not set up"), which is
+  not retried.
+- Stored Email `ProviderCredential` rows are no longer used; the credentials
+  page marks them "Not used" and no longer offers Email.
+
+SMS and Facebook Page still use per-ward credentials and the modes below.
 
 ## Modes
 
 | `PROVIDER_MODE` | Behavior |
 | --- | --- |
 | `simulated` (default) | Magic-value adapters; no credentials required |
-| `credentialed` | Requires an encrypted `ProviderCredential`, then simulates the send |
-| `live` | Requires encrypted credentials, then calls real provider APIs |
+| `credentialed` | SMS/Facebook: requires an encrypted `ProviderCredential`, then simulates the send. Email: simulated |
+| `live` | SMS/Facebook: requires encrypted credentials, then calls real provider APIs. Email: the site's account |
 
 ## Credential storage
 
@@ -32,30 +52,6 @@ Campaign Email/SMS still use the modes below.
 - Responses never include plaintext secrets
 
 ### Example credential JSON shapes
-
-Email (Resend):
-
-```json
-{ "provider": "resend", "apiKey": "re_...", "fromAddress": "noreply@example.test" }
-```
-
-Email (SendGrid):
-
-```json
-{ "provider": "sendgrid", "apiKey": "...", "fromAddress": "noreply@example.test" }
-```
-
-Email (SMTP — uses nodemailer in the worker):
-
-```json
-{ "provider": "smtp", "host": "...", "port": 587, "user": "...", "pass": "...", "fromAddress": "..." }
-```
-
-Legacy SendGrid shape (no `provider` field) is also accepted:
-
-```json
-{ "apiKey": "...", "fromAddress": "noreply@example.test" }
-```
 
 SMS (Twilio REST via fetch):
 

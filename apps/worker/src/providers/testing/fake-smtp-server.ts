@@ -10,6 +10,8 @@ export interface ReceivedEmail {
   from: string;
   to: string[];
   subject: string;
+  /** The From header as written, for example `"Maple Hollow Ward" <noreply@example.test>`. */
+  fromHeader: string;
   body: string;
   /** The username the client authenticated with. */
   authUser: string | null;
@@ -149,7 +151,7 @@ function addressIn(line: string): string {
   return /<([^>]*)>/.exec(line)?.[1] ?? '';
 }
 
-function parseMessage(lines: string[]): { subject: string; body: string } {
+function parseMessage(lines: string[]): { subject: string; fromHeader: string; body: string } {
   const blank = lines.indexOf('');
   const headerLines = blank === -1 ? lines : lines.slice(0, blank);
   const bodyLines = blank === -1 ? [] : lines.slice(blank + 1);
@@ -171,7 +173,7 @@ function parseMessage(lines: string[]): { subject: string; body: string } {
   if (encoding === 'quoted-printable') body = decodeQuotedPrintable(body);
   if (encoding === 'base64') body = Buffer.from(body.replace(/\s/g, ''), 'base64').toString('utf8');
 
-  return { subject: decodeEncodedWords(header('Subject')), body };
+  return { subject: decodeEncodedWords(header('Subject')), fromHeader: decodeEncodedWords(header('From')), body };
 }
 
 function decodeQuotedPrintable(input: string): string {

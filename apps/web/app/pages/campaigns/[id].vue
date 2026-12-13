@@ -120,6 +120,14 @@ function canSend(): boolean {
 }
 
 const isEditable = computed(() => pageState.value.kind === 'loaded' && pageState.value.campaign.status === 'Draft');
+// Email goes only to audiences linked to an Email destination; without one, nobody is emailed.
+const sendsEmail = computed(
+  () =>
+    pageState.value.kind === 'loaded' &&
+    pageState.value.campaign.currentVersion.destinations.some(
+      (destination) => destination.channel === 'Email' && destination.isActive,
+    ),
+);
 
 async function load(): Promise<void> {
   pageState.value = { kind: 'loading' };
@@ -431,6 +439,13 @@ async function archiveCampaign(): Promise<void> {
               </li>
               <li v-if="pageState.campaign.currentVersion.destinations.length === 0" class="section__hint">Add audiences with linked destinations to see them here.</li>
             </ul>
+            <UiAlertBanner
+              v-if="pageState.campaign.currentVersion.audiences.length > 0 && !sendsEmail"
+              tone="info"
+            >
+              This campaign won’t send any email: none of its audiences has an active Email destination. To send
+              email, open an audience and link an Email destination.
+            </UiAlertBanner>
           </section>
         </template>
 

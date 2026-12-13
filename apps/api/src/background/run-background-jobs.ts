@@ -44,6 +44,7 @@ export async function runDeliveryQueueDrain(maxJobs = DEFAULT_DELIVERY_BATCH_SIZ
     mode: config.providerMode,
     prisma,
     encryptionKey: config.providerCredentialsEncryptionKey,
+    siteEmail: systemEmailCredentialsFromConfig(config.systemEmail),
   });
 
   let processed = 0;

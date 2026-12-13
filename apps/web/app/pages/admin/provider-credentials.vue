@@ -7,7 +7,8 @@ import { useAuth } from '~/composables/useAuth';
 
 definePageMeta({ layout: 'authenticated' });
 
-const CHANNELS: CommunicationChannel[] = ['Email', 'Sms', 'FacebookPage'];
+// Email always goes through the site's own account, so wards only set up SMS and Facebook here.
+const CHANNELS: CommunicationChannel[] = ['Sms', 'FacebookPage'];
 
 const client = useApiClient();
 const { state: authState } = useAuth();
@@ -16,7 +17,7 @@ const credentials = ref<ProviderCredentialSummaryDto[]>([]);
 const loading = ref(true);
 const actionError = ref<string | null>(null);
 
-const channel = ref<CommunicationChannel>('Email');
+const channel = ref<CommunicationChannel>('Sms');
 const providerAccountReference = ref('');
 const credentialsJson = ref('');
 const expiresAt = ref('');
@@ -90,6 +91,10 @@ async function revoke(id: string): Promise<void> {
       Facebook Page tokens are stored per ward — connect the Page under
       <NuxtLink to="/admin/facebook-page">Facebook Page</NuxtLink> rather than sharing one Page across wards.
     </p>
+    <p class="admin-page__hint">
+      Email needs nothing here: every ward’s email goes out through Ward Communications Hub’s own email
+      account, with the ward’s name as the sender.
+    </p>
 
     <p v-if="loading">Loading…</p>
     <p v-if="actionError" role="alert" class="admin-page__error">{{ actionError }}</p>
@@ -115,10 +120,7 @@ async function revoke(id: string): Promise<void> {
       </form>
       <details class="admin-page__examples">
         <summary>Example JSON shapes</summary>
-        <pre>Email (Resend): {"provider":"resend","apiKey":"re_...","fromAddress":"noreply@example.test"}
-Email (SendGrid): {"provider":"sendgrid","apiKey":"...","fromAddress":"noreply@example.test"}
-Email (SMTP): {"provider":"smtp","host":"localhost","port":1025,"user":"...","pass":"...","fromAddress":"..."}
-SMS: {"accountSid":"...","authToken":"...","fromNumber":"+15555550100"}
+        <pre>SMS: {"accountSid":"...","authToken":"...","fromNumber":"+15555550100"}
 Facebook Page: {"pageAccessToken":"...","pageId":"..."}</pre>
       </details>
     </section>
@@ -130,6 +132,7 @@ Facebook Page: {"pageAccessToken":"...","pageId":"..."}</pre>
           <div>
             <strong>{{ cred.channel }}</strong> — {{ cred.providerAccountReference }}
             <span v-if="cred.revokedAt" class="admin-page__tag">Revoked</span>
+            <span v-else-if="cred.channel === 'Email'" class="admin-page__tag">Not used — email goes through the site’s account</span>
             <span v-else-if="cred.expiresAt" class="admin-page__hint">Expires {{ cred.expiresAt }}</span>
           </div>
           <button v-if="!cred.revokedAt" type="button" class="admin-page__danger" @click="revoke(cred.id)">
