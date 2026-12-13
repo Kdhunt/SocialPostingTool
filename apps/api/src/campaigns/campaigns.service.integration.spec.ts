@@ -40,6 +40,14 @@ class StubDeliveryQueueService {
 const simulatedProviderConfig = {
   providerMode: 'simulated',
   providerCredentialsEncryptionKey: 'dev-only-provider-credentials-key!!',
+  systemEmail: {
+    mode: 'simulated',
+    provider: 'resend',
+    fromAddress: 'noreply@example.test',
+    sendgridApiKey: undefined,
+    resendApiKey: undefined,
+    smtp: undefined,
+  },
 } as AppConfig;
 
 async function isMigratedDatabaseAvailable(prisma: PrismaService): Promise<boolean> {

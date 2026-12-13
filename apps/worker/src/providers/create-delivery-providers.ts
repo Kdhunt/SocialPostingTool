@@ -2,8 +2,9 @@ import type { PrismaClient } from '@ward-comms/database';
 import type { CommunicationChannel } from '@ward-comms/domain';
 import type { DeliveryProviders } from '../delivery/process-delivery-recipient.js';
 import type { ProviderCredentialLookup, StoredProviderCredential } from './credentials/types.js';
-import { CredentialedEmailProviderAdapter } from './email/credentialed-email.adapter.js';
+import type { LiveEmailCredentials } from './email/live-email.adapter.js';
 import { SimulatedEmailProviderAdapter } from './email/simulated-email.adapter.js';
+import { SiteEmailProviderAdapter } from './email/site-email.adapter.js';
 import { CredentialedFacebookPageProviderAdapter } from './facebook/credentialed-facebook-page.adapter.js';
 import { SimulatedFacebookPageProviderAdapter } from './facebook/simulated-facebook-page.adapter.js';
 import { CredentialedSmsProviderAdapter } from './sms/credentialed-sms.adapter.js';
@@ -41,6 +42,11 @@ export interface CreateDeliveryProvidersOptions {
   mode: 'simulated' | 'credentialed' | 'live';
   prisma: PrismaClient;
   encryptionKey: string;
+  /**
+   * The site's own email account (from SYSTEM_EMAIL_*, see `systemEmailCredentialsFromConfig`). All campaign
+   * email is sent through it; wards do not configure email. Null when it is not set up.
+   */
+  siteEmail: LiveEmailCredentials | null;
 }
 
 /**
@@ -59,12 +65,7 @@ export function createDeliveryProviders(options: CreateDeliveryProvidersOptions)
   const lookup = new PrismaProviderCredentialLookup(options.prisma);
   const useLiveProviders = options.mode === 'live';
   return {
-    email: new CredentialedEmailProviderAdapter(
-      options.prisma,
-      lookup,
-      options.encryptionKey,
-      useLiveProviders,
-    ),
+    email: new SiteEmailProviderAdapter(options.prisma, options.siteEmail, useLiveProviders),
     sms: new CredentialedSmsProviderAdapter(
       options.prisma,
       lookup,

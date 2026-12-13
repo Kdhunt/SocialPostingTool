@@ -173,6 +173,23 @@ test.describe('Campaign editor as ward admin', () => {
     ).toBeVisible();
   });
 
+  test('warns when no audience is linked to an Email destination, so nobody would be emailed', async ({
+    page,
+    api,
+    ward,
+  }) => {
+    const warning = page.getByText('This campaign won’t send any email');
+    const textOnly = await createCampaign(await api('wardAdmin'), ward, ['textAlerts']);
+    await open(page, `/campaigns/${textOnly.id}`);
+    await expect(page.getByText('Fictional Ward Text Alerts (SMS)')).toBeVisible();
+    await expect(warning).toBeVisible();
+
+    const withEmail = await createCampaign(await api('wardAdmin'), ward, ['newsletter']);
+    await open(page, `/campaigns/${withEmail.id}`);
+    await expect(page.getByText('Fictional Ward Email List (Email)')).toBeVisible();
+    await expect(warning).toHaveCount(0);
+  });
+
   test('content: base message, per-channel text, overlap strategy', async ({ page, api, ward }) => {
     const campaign = await createCampaign(await api('wardAdmin'), ward, ['adults', 'newsletter']);
     await open(page, `/campaigns/${campaign.id}`);

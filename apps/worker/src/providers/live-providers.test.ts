@@ -8,7 +8,13 @@ import net from 'node:net';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { classifyDeliveryErrorCode, type ProviderSendResult } from '@ward-comms/domain';
 import { CHURCH_ACCOUNT_SUBSCRIPTIONS_URL } from './communication-footer.js';
-import { LiveEmailProviderAdapter, type LiveEmailCredentials } from './email/live-email.adapter.js';
+import {
+  formatFromHeader,
+  LiveEmailProviderAdapter,
+  safeDisplayName,
+  sendLiveEmailMessage,
+  type LiveEmailCredentials,
+} from './email/live-email.adapter.js';
 import { LiveFacebookPageProviderAdapter } from './facebook/live-facebook-page.adapter.js';
 import { LIVE_PROVIDER_TIMEOUT_MS } from './live-provider-call.js';
 import { LiveSmsProviderAdapter } from './sms/live-sms.adapter.js';
@@ -215,6 +221,56 @@ describe('live HTTP providers', () => {
 
     it('uses a production time limit short enough for a serverless function', () => {
       expect(LIVE_PROVIDER_TIMEOUT_MS).toBeLessThanOrEqual(15_000);
+    });
+  });
+});
+
+describe('sender name (the ward, in front of the site’s address)', () => {
+  it('quotes a normal ward name', () => {
+    expect(formatFromHeader('noreply@example.test', 'Maple Hollow Ward')).toBe('"Maple Hollow Ward" <noreply@example.test>');
+  });
+
+  it('uses the bare address when there is no usable name', () => {
+    expect(formatFromHeader('noreply@example.test', null)).toBe('noreply@example.test');
+    expect(formatFromHeader('noreply@example.test', '  "<>"  ')).toBe('noreply@example.test');
+  });
+
+  it('cannot be used to add headers or break out of the quotes', () => {
+    const hostile = 'Maple\r\nBcc: everyone@example.test\r\n"Ward" <x@example.test>\\';
+    const name = safeDisplayName(hostile) ?? '';
+    expect(name).not.toMatch(/[\r\n"<>\\]/);
+    expect(formatFromHeader('noreply@example.test', hostile)).toMatch(/^"[^"\r\n<>]*" <noreply@example\.test>$/);
+  });
+
+  it('is at most 70 characters', () => {
+    expect(safeDisplayName('W'.repeat(200))).toHaveLength(70);
+  });
+
+  describe('as each provider receives it', () => {
+    let fake: FakeFetch;
+    beforeEach(() => {
+      fake = installFakeFetch();
+    });
+    afterEach(() => {
+      vi.unstubAllGlobals();
+    });
+    const message = { ...email, fromName: 'Maple Hollow Ward' };
+
+    it('SendGrid: a separate name field', async () => {
+      fake.reply({ status: 202, headers: { 'x-message-id': 'sg-1' } });
+      await sendLiveEmailMessage(message, sendgrid, SHORT_TIMEOUT);
+      expect((JSON.parse(fake.requests[0]?.body ?? '{}') as { from: unknown }).from).toEqual({
+        email: 'ward@example.test',
+        name: 'Maple Hollow Ward',
+      });
+    });
+
+    it('Resend: a quoted name before the address', async () => {
+      fake.reply({ status: 200, json: { id: 're-1' } });
+      await sendLiveEmailMessage(message, resend, SHORT_TIMEOUT);
+      expect((JSON.parse(fake.requests[0]?.body ?? '{}') as { from: unknown }).from).toBe(
+        '"Maple Hollow Ward" <ward@example.test>',
+      );
     });
   });
 });

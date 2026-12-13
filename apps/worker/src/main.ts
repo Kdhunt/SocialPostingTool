@@ -32,6 +32,7 @@ async function bootstrap(): Promise<void> {
     mode: config.providerMode,
     prisma,
     encryptionKey: config.providerCredentialsEncryptionKey,
+    siteEmail: systemEmailCredentialsFromConfig(config.systemEmail),
   });
 
   const deliveryQueue = createDeliveryQueue(redisConnection);

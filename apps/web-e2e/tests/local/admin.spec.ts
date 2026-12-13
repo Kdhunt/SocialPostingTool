@@ -397,8 +397,15 @@ test.describe('Provider credentials', () => {
     await expect(
       page.getByText(/fictional-page-access-token|ACfictional|"pass":"fictional"/),
     ).toHaveCount(0);
+    // Email goes through the site's own account: nothing to set up, and an old stored email login is marked unused.
+    await expect(page.getByText('Email needs nothing here')).toBeVisible();
+    await expect(page.locator('li', { hasText: 'fictional-email-account' })).toContainText(
+      'Not used — email goes through the site’s account',
+    );
+    await expect(page.getByLabel('Channel').locator('option')).toHaveText(['Sms', 'FacebookPage']);
     await page.getByText('Example JSON shapes').click();
-    await expect(page.getByText('Email (Resend):')).toBeVisible();
+    await expect(page.getByText('SMS:')).toBeVisible();
+    await expect(page.getByText('Email (Resend):')).toHaveCount(0);
     await page.getByRole('link', { name: 'Facebook Page' }).last().click();
     await heading(page, 'Facebook Page');
   });

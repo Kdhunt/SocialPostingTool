@@ -16,6 +16,7 @@ import {
 import type { DeliveryBatchDetailDto, DeliveryBatchSummaryDto } from '@ward-comms/validation';
 import { processDeliveryRecipient } from '@ward-comms/worker/delivery';
 import { createDeliveryProviders } from '@ward-comms/worker/providers';
+import { systemEmailCredentialsFromConfig } from '@ward-comms/worker/system-email';
 import { AuditService } from '../audit/audit.service.js';
 import { AudienceMemberRepository } from '../audiences/repositories/audience-member.repository.js';
 import { CampaignRepository } from '../campaigns/repositories/campaign.repository.js';
@@ -201,6 +202,7 @@ export class DeliveryService {
       mode: this.config.providerMode,
       prisma: this.prisma.client,
       encryptionKey: this.config.providerCredentialsEncryptionKey,
+      siteEmail: systemEmailCredentialsFromConfig(this.config.systemEmail),
     });
 
     for (const deliveryRecipientId of ids) {

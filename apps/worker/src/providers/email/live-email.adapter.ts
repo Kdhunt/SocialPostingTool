@@ -72,6 +72,39 @@ export function parseLiveEmailCredentials(plaintext: string): LiveEmailCredentia
   throw new Error('Email credentials must specify provider "sendgrid", "resend", or "smtp".');
 }
 
+/** One finalized email. `fromName` is shown as the sender's name in front of the credential's address. */
+export interface LiveEmailMessage {
+  toAddress: string;
+  subject: string;
+  body: string;
+  fromName?: string;
+}
+
+/**
+ * A display name safe to put in a From header: no line breaks or other control characters (header injection),
+ * no quotes, backslashes or angle brackets (which would end the quoted name), and at most 70 characters.
+ * Returns null when nothing usable is left.
+ */
+export function safeDisplayName(name: string | null | undefined): string | null {
+  if (!name) return null;
+  const cleaned = Array.from(name, (char) => {
+    const code = char.codePointAt(0) ?? 0;
+    return code < 0x20 || code === 0x7f || '"\\<>'.includes(char) ? ' ' : char;
+  })
+    .join('')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 70)
+    .trim();
+  return cleaned.length > 0 ? cleaned : null;
+}
+
+/** `"Maple Hollow Ward" <noreply@example.test>`, or just the address when there is no usable name. */
+export function formatFromHeader(address: string, name: string | null | undefined): string {
+  const display = safeDisplayName(name);
+  return display ? `"${display}" <${address}>` : address;
+}
+
 export class LiveEmailProviderAdapter {
   constructor(private readonly options: LiveSendOptions = {}) {}
 
@@ -90,7 +123,7 @@ export class LiveEmailProviderAdapter {
  * and timeouts come back as transient failures so the caller's retry policy handles them.
  */
 export async function sendLiveEmailMessage(
-  request: { toAddress: string; subject: string; body: string },
+  request: LiveEmailMessage,
   credentials: LiveEmailCredentials,
   options: LiveSendOptions = {},
 ): Promise<ProviderSendResult> {
@@ -104,11 +137,12 @@ export async function sendLiveEmailMessage(
 }
 
 async function sendViaSendGrid(
-  request: { toAddress: string; subject: string },
+  request: LiveEmailMessage,
   credentials: SendGridEmailCredentials,
   body: string,
   options: LiveSendOptions,
 ): Promise<ProviderSendResult> {
+  const fromName = safeDisplayName(request.fromName);
   const response = await fetchProvider('SendGrid', 'https://api.sendgrid.com/v3/mail/send', {
     method: 'POST',
     headers: {
@@ -117,7 +151,7 @@ async function sendViaSendGrid(
     },
     body: JSON.stringify({
       personalizations: [{ to: [{ email: request.toAddress }] }],
-      from: { email: credentials.fromAddress },
+      from: fromName ? { email: credentials.fromAddress, name: fromName } : { email: credentials.fromAddress },
       subject: request.subject,
       content: [{ type: 'text/plain', value: body }],
     }),
@@ -146,7 +180,7 @@ async function sendViaSendGrid(
 }
 
 async function sendViaResend(
-  request: { toAddress: string; subject: string },
+  request: LiveEmailMessage,
   credentials: ResendEmailCredentials,
   body: string,
   options: LiveSendOptions,
@@ -158,7 +192,7 @@ async function sendViaResend(
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({
-      from: credentials.fromAddress,
+      from: formatFromHeader(credentials.fromAddress, request.fromName),
       to: [request.toAddress],
       subject: request.subject,
       text: body,
@@ -193,7 +227,7 @@ async function sendViaResend(
 }
 
 async function sendViaSmtp(
-  request: { toAddress: string; subject: string },
+  request: LiveEmailMessage,
   credentials: SmtpEmailCredentials,
   body: string,
   options: LiveSendOptions,
@@ -212,7 +246,7 @@ async function sendViaSmtp(
       socketTimeout: timeoutMs,
     });
     const info = await transport.sendMail({
-      from: credentials.fromAddress,
+      from: formatFromHeader(credentials.fromAddress, request.fromName),
       to: request.toAddress,
       subject: request.subject,
       text: body,
