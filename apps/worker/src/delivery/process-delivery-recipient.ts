@@ -31,6 +31,19 @@ export type ProcessDeliveryRecipientOutcome =
 
 const CLAIMABLE = ['Pending', 'Queued', 'Retrying'] as const;
 
+/** Used only when a campaign has no name to show (it always should). */
+export const FALLBACK_EMAIL_SUBJECT = 'Ward Communications Hub';
+
+/**
+ * The subject a member sees in their inbox: the campaign's name, so two different messages from the ward
+ * can be told apart (every campaign email used to arrive as "Ward Communications Hub"). Line breaks are
+ * collapsed so a name can never inject an extra header line.
+ */
+export function emailSubject(campaignName: string | null | undefined): string {
+  const name = (campaignName ?? '').replace(/[\r\n]+/g, ' ').replace(/\s+/g, ' ').trim();
+  return name ? name.slice(0, 200) : FALLBACK_EMAIL_SUBJECT;
+}
+
 /**
  * Processes one delivery attempt. Idempotent via claimForSending — a
  * duplicate/redelivered job for an already-terminal recipient returns
@@ -44,7 +57,7 @@ export async function processDeliveryRecipient(
     where: { id: deliveryRecipientId },
     include: {
       contactMethod: true,
-      deliveryBatch: { select: { wardId: true, campaignId: true } },
+      deliveryBatch: { select: { wardId: true, campaignId: true, campaign: { select: { name: true } } } },
     },
   });
   if (!recipient) return 'not_found';
@@ -64,6 +77,7 @@ export async function processDeliveryRecipient(
     toAddress: recipient.contactMethod?.value ?? null,
     resolvedText: recipient.resolvedText,
     resolvedImageAssetId: recipient.resolvedImageAssetId,
+    subject: emailSubject(recipient.deliveryBatch.campaign?.name),
   });
 
   if (result.success) {
@@ -169,6 +183,7 @@ async function callProvider(
     toAddress: string | null;
     resolvedText: string | null;
     resolvedImageAssetId: string | null;
+    subject: string;
   },
 ): Promise<ProviderSendResult> {
   const destinationId = input.destinationId ?? 'unknown-destination';
@@ -178,7 +193,7 @@ async function callProvider(
       return providers.email.send({
         destinationId,
         toAddress: input.toAddress ?? '',
-        subject: 'Ward Communications Hub',
+        subject: input.subject,
         body,
       });
     case 'Sms':

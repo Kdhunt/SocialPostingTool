@@ -49,6 +49,8 @@ const isSpanish = computed(() => bulletin.value?.language.startsWith('es') ?? fa
 
 useHead(() => ({
   title: bulletin.value ? `${bulletin.value.title} | ${bulletin.value.unitName}` : 'Bulletin',
+  // A Spanish edition is read aloud in Spanish (WCAG 2.2 SC 3.1.1).
+  htmlAttrs: { lang: bulletin.value?.language ?? 'en' },
 }));
 
 async function load(): Promise<void> {
