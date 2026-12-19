@@ -2,7 +2,20 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createPrismaClient } from '@ward-comms/database';
 import type { ProviderSendResult } from '@ward-comms/domain';
-import { processDeliveryRecipient } from './process-delivery-recipient.js';
+import { emailSubject, FALLBACK_EMAIL_SUBJECT, processDeliveryRecipient } from './process-delivery-recipient.js';
+
+describe('emailSubject', () => {
+  it('is the campaign name, so members can tell two ward messages apart', () => {
+    expect(emailSubject('Fictional Ward Picnic')).toBe('Fictional Ward Picnic');
+  });
+  it('collapses line breaks so a name cannot add a header line', () => {
+    expect(emailSubject('Fictional\r\nBcc: someone@example.test')).toBe('Fictional Bcc: someone@example.test');
+  });
+  it('falls back to the product name when the campaign has none', () => {
+    expect(emailSubject('   ')).toBe(FALLBACK_EMAIL_SUBJECT);
+    expect(emailSubject(null)).toBe(FALLBACK_EMAIL_SUBJECT);
+  });
+});
 
 async function isDbAvailable(): Promise<boolean> {
   const prisma = createPrismaClient();
@@ -21,11 +34,13 @@ const databaseAvailable = await isDbAvailable();
 describe.skipIf(!databaseAvailable)('processDeliveryRecipient — no duplicate sends on retry', () => {
   const prisma = createPrismaClient();
   let sendCallCount = 0;
+  const subjects: string[] = [];
 
   const providers = {
     email: {
-      async send(): Promise<ProviderSendResult> {
+      async send(request: { subject: string }): Promise<ProviderSendResult> {
         sendCallCount += 1;
+        subjects.push(request.subject);
         return { success: true, providerMessageId: `sim-${randomUUID()}` };
       },
     },
@@ -122,6 +137,7 @@ describe.skipIf(!databaseAvailable)('processDeliveryRecipient — no duplicate s
     expect(first).toBe('sent');
     expect(second).toBe('already_terminal');
     expect(sendCallCount).toBe(1);
+    expect(subjects).toEqual(['Fictional Delivery Campaign']);
 
     const attempts = await prisma.deliveryAttempt.findMany({ where: { deliveryRecipientId: recipientId } });
     expect(attempts).toHaveLength(1);

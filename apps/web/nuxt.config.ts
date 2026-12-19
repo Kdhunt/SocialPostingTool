@@ -27,6 +27,9 @@ export default defineNuxtConfig({
   },
   app: {
     head: {
+      // WCAG 2.2 SC 3.1.1: screen readers need the page language to pronounce it (a bulletin
+      // edition in another language sets its own on its page).
+      htmlAttrs: { lang: 'en' },
       title: 'Ward Communications Hub',
       meta: [{ name: 'description', content: 'Ward Communications Hub web application' }],
     },
