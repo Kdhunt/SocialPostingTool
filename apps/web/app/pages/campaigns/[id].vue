@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
-import { useRoute } from '#imports';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { onBeforeRouteLeave, useRoute } from '#imports';
 import { ApiRequestError } from '@ward-comms/api-client';
+import { SMS_MAX_LENGTH } from '@ward-comms/domain';
 import type {
   AudienceGroupSummaryDto,
   CampaignAssetDto,
@@ -24,6 +25,8 @@ import {
   overlapStrategyLabel,
   skipReasonLabel,
 } from '~/utils/display-labels';
+import { unsavedCampaignMessage, unsavedCampaignParts } from '~/utils/campaign-drafts';
+import { formatDateTime } from '~/utils/date-time';
 
 definePageMeta({ layout: 'authenticated' });
 
@@ -56,7 +59,7 @@ const newAudienceOverrideImageAssetId = ref('');
 const assetStorageReference = ref('');
 const assetContentType = ref('image/jpeg');
 const assetAltText = ref('');
-const createdAssetIds = ref<string[]>([]);
+const createdAssets = ref<{ id: string; altText: string }[]>([]);
 
 const aiPrompt = ref('');
 const aiAltText = ref('');
@@ -81,6 +84,7 @@ const deliveryLoading = ref(false);
 const deliveryError = ref<string | null>(null);
 
 const activeTab = ref('setup');
+const deviceTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 const CAMPAIGN_TABS = [
   { id: 'setup', label: 'Setup', description: 'Name your campaign and choose who should receive it.' },
@@ -89,12 +93,15 @@ const CAMPAIGN_TABS = [
   { id: 'publish', label: 'Approve & send', description: 'Submit for approval, schedule, or send.' },
 ] as const;
 
-const assetOptions = computed(() =>
-  createdAssetIds.value.map((id) => ({
-    id,
-    label: `Registered image (${id.slice(0, 8)}…)`,
-  })),
-);
+const assetOptions = computed(() => {
+  const options = createdAssets.value.map(({ id, altText }) => ({ id, label: altText }));
+  // Images registered on an earlier visit are not listed by the API, but the one in use must still show.
+  const saved = pageState.value.kind === 'loaded' ? pageState.value.campaign.currentVersion.baseImageAssetId : null;
+  if (saved && !options.some((option) => option.id === saved)) {
+    options.unshift({ id: saved, label: 'The image already on this campaign' });
+  }
+  return options;
+});
 
 const breadcrumbs = computed(() => {
   if (pageState.value.kind !== 'loaded') {
@@ -127,6 +134,26 @@ const sendsEmail = computed(
     pageState.value.campaign.currentVersion.destinations.some(
       (destination) => destination.channel === 'Email' && destination.isActive,
     ),
+);
+
+const unsavedParts = computed(() =>
+  pageState.value.kind === 'loaded' && isEditable.value
+    ? unsavedCampaignParts(pageState.value.campaign.currentVersion, {
+        baseMessage: editBaseMessage.value,
+        baseImageAssetId: editBaseImageAssetId.value,
+        channelTexts: channelDrafts.value,
+        overlapStrategy: overlapStrategy.value,
+        preferAudienceGroupId: preferAudienceGroupId.value,
+      })
+    : [],
+);
+function warnBeforeUnload(event: BeforeUnloadEvent): void {
+  if (unsavedParts.value.length > 0) event.preventDefault();
+}
+onMounted(() => window.addEventListener('beforeunload', warnBeforeUnload));
+onBeforeUnmount(() => window.removeEventListener('beforeunload', warnBeforeUnload));
+onBeforeRouteLeave(() =>
+  unsavedParts.value.length === 0 || window.confirm('You have unsaved changes. Leave without saving?'),
 );
 
 async function load(): Promise<void> {
@@ -192,7 +219,7 @@ async function createAsset(): Promise<void> {
       contentType: assetContentType.value,
       altText: assetAltText.value,
     });
-    createdAssetIds.value = [...createdAssetIds.value, id];
+    createdAssets.value = [...createdAssets.value, { id, altText: assetAltText.value }];
     assetStorageReference.value = '';
     assetAltText.value = '';
   } catch (error) {
@@ -218,7 +245,10 @@ async function confirmPendingAsset(): Promise<void> {
   actionError.value = null;
   try {
     pendingAsset.value = await client.confirmCampaignAsset(campaignId, pendingAsset.value.id);
-    createdAssetIds.value = [...createdAssetIds.value, pendingAsset.value.id];
+    createdAssets.value = [
+      ...createdAssets.value,
+      { id: pendingAsset.value.id, altText: pendingAsset.value.altText },
+    ];
   } catch (error) {
     actionError.value = apiErrorMessage(error, 'Unable to confirm image.');
   }
@@ -298,7 +328,12 @@ async function runValidation(): Promise<void> {
   }
 }
 
-const submitForApproval = withActionErrorHandling(() => client.submitCampaignForApproval(campaignId));
+const submitForApproval = withActionErrorHandling(() => {
+  if (unsavedParts.value.length > 0) {
+    throw new ApiRequestError(unsavedCampaignMessage(unsavedParts.value), 400);
+  }
+  return client.submitCampaignForApproval(campaignId);
+});
 const approve = withActionErrorHandling(async () => {
   const result = await client.approveCampaign(campaignId, approvalComment.value || undefined);
   approvalComment.value = '';
@@ -346,7 +381,13 @@ async function sendNowAndRefresh(): Promise<void> {
   await sendNow();
   await loadDeliveryBatches();
 }
-const cancel = withActionErrorHandling(() => client.cancelCampaign(campaignId));
+const cancelCampaign = withActionErrorHandling(() => client.cancelCampaign(campaignId));
+
+async function cancel(): Promise<void> {
+  if (window.confirm('Cancel this campaign? It will not be sent, and this can’t be undone.')) {
+    await cancelCampaign();
+  }
+}
 
 const schedule = withActionErrorHandling(() => {
   if (!scheduleAt.value) {
@@ -354,6 +395,17 @@ const schedule = withActionErrorHandling(() => {
   }
   return client.scheduleCampaign(campaignId, new Date(scheduleAt.value).toISOString());
 });
+
+/** Only people who did not get the message are tried again. */
+async function retryFailed(batchId: string): Promise<void> {
+  deliveryError.value = null;
+  try {
+    selectedBatch.value = await client.retryFailedDeliveries(campaignId, batchId);
+    deliveryBatches.value = (await client.listDeliveryBatches(campaignId)).batches;
+  } catch (error) {
+    deliveryError.value = apiErrorMessage(error, 'Unable to try again.');
+  }
+}
 
 async function archiveCampaign(): Promise<void> {
   actionError.value = null;
@@ -472,7 +524,11 @@ async function archiveCampaign(): Promise<void> {
             <h2 class="section__title">Channel-specific text</h2>
             <p class="section__hint">Optional overrides per channel. Empty fields fall back to the base message.</p>
             <div v-for="channel in CHANNELS" :key="channel" class="channel-block">
-              <UiFormField :label="channelLabel(channel)" :input-id="`channel-${channel}`">
+              <UiFormField
+                :label="channelLabel(channel)"
+                :input-id="`channel-${channel}`"
+                :hint="channel === 'Sms' ? `${channelDrafts.Sms.length} of ${SMS_MAX_LENGTH} characters` : undefined"
+              >
                 <textarea :id="`channel-${channel}`" v-model="channelDrafts[channel]" class="form-control" rows="3" :disabled="!isEditable" />
               </UiFormField>
               <div class="button-row">
@@ -507,6 +563,9 @@ async function archiveCampaign(): Promise<void> {
 
           <details class="section section--fold">
             <summary class="section__title">Images &amp; assets</summary>
+            <p class="section__hint">
+              A picture shows on your unit’s public page. Email, SMS and Facebook posts carry the words only.
+            </p>
             <form class="form-stack" novalidate @submit.prevent="createAsset">
               <UiFormField label="Image URL or storage reference" input-id="asset-storage-reference">
                 <input id="asset-storage-reference" v-model="assetStorageReference" class="form-control" type="text" required :disabled="!isEditable" />
@@ -604,6 +663,16 @@ async function archiveCampaign(): Promise<void> {
         <template #publish>
           <section class="section section--highlight">
             <h2 class="section__title">Workflow actions</h2>
+            <UiAlertBanner v-if="unsavedParts.length > 0" tone="warning">
+              {{ unsavedCampaignMessage(unsavedParts) }}
+            </UiAlertBanner>
+            <UiAlertBanner
+              v-if="!['Sent', 'Cancelled'].includes(pageState.campaign.status)"
+              tone="info"
+            >
+              Sending also posts this message on your unit’s public page, where anyone can read it. Leave out
+              anything private.
+            </UiAlertBanner>
             <div class="button-row">
               <UiAppButton v-if="canDraft() && pageState.campaign.status === 'Draft'" type="button" @click="submitForApproval">
                 Submit for approval
@@ -645,13 +714,13 @@ async function archiveCampaign(): Promise<void> {
             </form>
           </section>
 
-          <section v-if="canSend() && pageState.campaign.status === 'Approved'" class="section">
-            <h2 class="section__title">Schedule</h2>
+          <section v-if="canSend() && ['Approved', 'Scheduled'].includes(pageState.campaign.status)" class="section">
+            <h2 class="section__title">{{ pageState.campaign.status === 'Scheduled' ? 'Change the time' : 'Schedule' }}</h2>
             <form class="form-stack" @submit.prevent="schedule">
-              <UiFormField label="Send at" input-id="schedule-at">
+              <UiFormField label="Send at" input-id="schedule-at" :hint="`In this device’s time zone, ${deviceTimeZone}.`">
                 <input id="schedule-at" v-model="scheduleAt" class="form-control" type="datetime-local" />
               </UiFormField>
-              <UiAppButton type="submit">Schedule send</UiAppButton>
+              <UiAppButton type="submit">{{ pageState.campaign.status === 'Scheduled' ? 'Move to this time' : 'Schedule send' }}</UiAppButton>
             </form>
           </section>
 
@@ -688,14 +757,22 @@ async function archiveCampaign(): Promise<void> {
                       — {{ skipReasonLabel(recipient.skipReason) }}
                     </span>
                     <span
-                      v-else-if="recipient.attempts[0]?.errorMessage"
+                      v-else-if="deliveryFailureReason(recipient)"
                       class="section__hint"
                     >
-                      — {{ recipient.attempts[0].errorMessage }}
+                      — {{ deliveryFailureReason(recipient) }}
                     </span>
                   </li>
                 </ul>
                 <p v-if="selectedBatch.recipients.length === 0" class="section__hint">No recipients in this batch.</p>
+                <UiAppButton
+                  v-if="canSend() && selectedBatch.deadLetteredCount > 0"
+                  variant="secondary"
+                  type="button"
+                  @click="retryFailed(selectedBatch.id)"
+                >
+                  Try the undelivered ones again
+                </UiAppButton>
               </div>
             </template>
             <p v-else class="section__hint">No delivery batches yet.</p>
@@ -705,12 +782,12 @@ async function archiveCampaign(): Promise<void> {
             <h2 class="section__title">History</h2>
             <ul class="item-list">
               <li v-for="approval in pageState.campaign.approvals" :key="approval.id" class="item-list__row">
-                {{ approvalDecisionLabel(approval.decision) }} · {{ approval.decidedAt }}
+                {{ approvalDecisionLabel(approval.decision) }} · {{ formatDateTime(approval.decidedAt) }}
                 <span v-if="approval.comment" class="section__hint">— {{ approval.comment }}</span>
               </li>
               <li v-for="scheduleItem in pageState.campaign.schedules" :key="scheduleItem.id" class="item-list__row">
-                Scheduled for {{ scheduleItem.scheduledFor }}
-                <span v-if="scheduleItem.cancelledAt" class="status-pill status-pill--muted">Cancelled</span>
+                Scheduled for {{ formatDateTime(scheduleItem.scheduledFor) }}
+                <span v-if="scheduleItem.cancelledAt" class="status-pill status-pill--muted">{{ pageState.campaign.status === 'Cancelled' ? 'Cancelled' : 'Replaced' }}</span>
               </li>
               <li v-if="pageState.campaign.approvals.length === 0 && pageState.campaign.schedules.length === 0" class="section__hint">No history yet.</li>
             </ul>

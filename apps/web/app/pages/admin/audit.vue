@@ -75,7 +75,7 @@ onMounted(async () => {
       </thead>
       <tbody>
         <tr v-for="event in events" :key="event.id">
-          <td>{{ event.createdAt }}</td>
+          <td>{{ formatDateTime(event.createdAt) }}</td>
           <td>{{ event.action }}</td>
           <td>{{ event.entityType }}<span v-if="event.entityId"> #{{ event.entityId.slice(0, 8) }}…</span></td>
           <td>{{ event.actorDisplayName ?? 'System' }}</td>

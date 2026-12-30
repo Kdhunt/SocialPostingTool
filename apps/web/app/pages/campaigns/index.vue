@@ -1,6 +1,9 @@
 <script setup lang="ts">
 definePageMeta({ layout: 'authenticated' });
 
+/** The simulator note is only true on a developer’s machine; the live site sends for real. */
+const isDevelopment = import.meta.dev;
+
 import type { CampaignSummaryDto, CampaignStatusDto } from '@ward-comms/validation';
 import { campaignStatusLabel } from '~/utils/display-labels';
 
@@ -66,7 +69,7 @@ onMounted(async () => {
       </template>
     </LayoutPageHeader>
 
-    <UiAlertBanner tone="info">
+    <UiAlertBanner v-if="isDevelopment" tone="info">
       Local development uses the provider simulator — no messages are sent to real email, SMS, or social accounts.
     </UiAlertBanner>
 
