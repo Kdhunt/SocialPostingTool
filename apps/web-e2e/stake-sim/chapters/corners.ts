@@ -2,7 +2,7 @@
 import type { Person } from '../browser';
 import { draft } from '../campaigns';
 import { PAGES } from '../pages';
-import { as, check, remember, step, visitor, world } from '../story';
+import { as, check, outside, remember, step, until, visitor, world } from '../story';
 import { userRow } from './accounts';
 import { openTab, pick } from './directory';
 import { address } from './roles';
@@ -11,19 +11,26 @@ const DEAD_END = /not found|doesn’t include access|something went wrong/i;
 
 const followed = new Set<string>();
 
-/** Presses one link of each kind on each page this person can open, unless someone before them did. The menu is tried in the roles chapter. */
+/** Presses one link of each kind on each page this person can open, tab by tab, unless someone before them did. */
 async function followLinks(p: Person, who: string): Promise<void> {
   const lost: string[] = [];
   for (const page of PAGES) {
     await p.goto(address(page));
     if (p.route !== page || DEAD_END.test(p.text())) continue;
-    for (const [kind, name] of p.linkKinds()) {
-      if (followed.has(`${page} ${kind}`)) continue;
-      followed.add(`${page} ${kind}`);
-      await p.goto(address(page));
-      if (!p.has('link', name)) continue;
-      await p.press('link', name);
-      if (DEAD_END.test(p.text())) lost.push(`"${name}" on ${page} ends at ${p.path}`);
+    const tabs = p.names('tab');
+    for (const tab of tabs.length > 0 ? tabs : ['']) {
+      if (tab) await p.press('tab', tab);
+      for (const [kind, name] of p.linkKinds(page === '/')) {
+        if (followed.has(`${page} ${kind}`)) continue;
+        followed.add(`${page} ${kind}`);
+        await p.goto(address(page));
+        if (tab) await p.press('tab', tab);
+        if (!p.has('link', name)) continue;
+        await p.press('link', name);
+        if (DEAD_END.test(p.text())) lost.push(`"${name}" on ${page} ends at ${p.path}`);
+        await p.goto(address(page));
+        if (tab) await p.press('tab', tab);
+      }
     }
   }
   check(
@@ -194,6 +201,168 @@ export async function corners(): Promise<void> {
       await stake.goto('/admin/units');
       await stake.press('button', /^(New unit|Add ward|New ward)$/);
       await stake.press('button', 'Cancel');
+    },
+  );
+
+  await step('corners.membership', 'Someone can belong to two households at once', async () => {
+    const path = Object.entries(world.members).find(
+      ([, m]) => m.ward === 'aspen' && m.active && /Hazelnook/.test(m.name),
+    )?.[0];
+    await admin.goto(path ?? '');
+    await openTab(admin, /Household/);
+    await pick(admin, /^Choose a household/, 'Marrowby household');
+    await admin.tick('End other current household memberships', false);
+    await admin.press('button', 'Add to household');
+    if (admin.find('button', 'End membership').length !== 2)
+      throw new Error(admin.main().slice(-300));
+  });
+  await step(
+    'corners.audience.member',
+    'An audience is described, and a picked person can be unpicked',
+    async () => {
+      await admin.goto(world.notes['audience aspen Ward council'] ?? '');
+      await admin.fill('Description', 'Leaders who meet on Sunday');
+      await admin.press('button', /^Save/);
+      if (!/Audience saved/.test(admin.alerts().join(' ')))
+        throw new Error(admin.alerts().join(' / ') || 'no message');
+      await pick(admin, /person|member/i, 'Ada Larkspurr');
+      await admin.press('button', 'Clear');
+    },
+  );
+  await step(
+    'corners.editor',
+    'Every tool of the bulletin editor changes the text, and undo takes it back',
+    async () => {
+      const p = await as('aspen.comms');
+      await p.goto('/bulletins');
+      await p.press('button', 'New bulletin');
+      for (let i = 0; i < 3; i += 1) await p.press('button', 'Add section');
+      const boxes = (): any[] =>
+        [...p.document.querySelectorAll('form > fieldset')].filter((b: any) =>
+          /^\s*Section/.test(b.querySelector('legend')?.textContent ?? ''),
+        );
+      const box = boxes()[0];
+      const text = box.querySelector('[contenteditable="true"]');
+      p.promptAnswer = 'https://links.example.test/';
+      await p.write('Words to format', box);
+      const dead: string[] = [];
+      for (const tool of [
+        'B Bold',
+        'I Italic',
+        'U Underline',
+        'Heading',
+        'Bullets',
+        'Numbers',
+        'Link',
+        'Undo',
+        'Redo',
+      ]) {
+        if (!/Undo|Redo/.test(tool)) text.editor.commands.selectAll();
+        const before = text.editor.getHTML();
+        await p.press('button', tool, box);
+        if (text.editor.getHTML() === before) dead.push(tool);
+      }
+      text.editor.commands.focus('end');
+      await p.press('button', 'Table', box);
+      for (const tool of p
+        .names('button')
+        .filter((name) => /^[+−] (Row|Column)$|^Remove table$/.test(name))) {
+        const before = text.editor.getHTML();
+        await p.press('button', tool, box);
+        if (text.editor.getHTML() === before) dead.push(tool);
+      }
+      if (dead.length > 0) throw new Error(`These do nothing: ${dead.join(', ')}`);
+      await p.fill('Heading', 'First', boxes()[0]);
+      await p.fill('Heading', 'Second', boxes()[1]);
+      await p.press('button', 'Move up', boxes()[1]);
+      await p.press('button', 'Remove', boxes()[2]);
+      await p.fill('Column', 'Side', boxes()[1]);
+      await p.fill('Language', 'es');
+      const order = boxes().map(
+        (b) => p.controls(b).find((c) => /heading/i.test(c.id ?? ''))?.value,
+      );
+      if (order.join() !== 'Second,First') throw new Error(`The order is ${order.join(', ')}`);
+      p.dialogs = [];
+      await p.press('button', 'Print or save as PDF');
+      if (!p.dialogs.includes('[print]')) throw new Error('Print does nothing.');
+    },
+  );
+  await step(
+    'corners.units',
+    'The stake and the operator help a locked-out administrator, and move a ward',
+    async () => {
+      for (const [who, page, unit, name] of [
+        ['stake.admin', '/admin/units', 'canyon', 'Fictional Canyon Ward'],
+        ['operator', '/admin/wards', 'birch', 'Fictional Birch Ward'],
+      ] as const) {
+        const p = await as(who);
+        await p.goto(page);
+        const row = (): any => p.row(name, 'li');
+        const open = async (): Promise<void> => {
+          if (!p.has('button', 'Save path')) await p.press('button', 'Manage', row());
+        };
+        await open();
+        const before = outside('email').length;
+        await p.press('button', 'Email reset link', row());
+        await until('the reset email', () => outside('email').length > before);
+        await open();
+        const account = world.accounts[`${unit}.admin`];
+        if (!account) throw new Error(`No ${unit}.admin.`);
+        await p.fill(new RegExp(`^Set password for ${unit}`), `Fictional-${unit}-Again-1`, row());
+        await p.press('button', 'Set password', row());
+        if (p.problems().length > 0) throw new Error(p.problems().join(' / '));
+        account.password = `Fictional-${unit}-Again-1`;
+        await as(`${unit}.admin`);
+        await open();
+        await p.fill(new RegExp(`^Public page path for ${name}`), `${unit}corner`, row());
+        await p.press('button', 'Save path', row());
+        if (p.problems().length > 0) throw new Error(p.problems().join(' / '));
+        if (p.has('button', 'Close')) await p.press('button', 'Close', row());
+      }
+      const operator = await as('operator');
+      await operator.goto('/admin/wards');
+      await operator.press('button', 'Manage', operator.row('Fictional Birch Ward', 'li'));
+      await operator.fill(
+        'New sign-in code',
+        'BIRCH-03',
+        operator.row('Fictional Birch Ward', 'li'),
+      );
+      await operator.press(
+        'button',
+        'Change sign-in code',
+        operator.row('Fictional Birch Ward', 'li'),
+      );
+      (world.units.birch as { code: string }).code = 'BIRCH-03';
+      remember();
+      await as('birch.comms');
+    },
+  );
+  await step(
+    'corners.folds',
+    'Folded parts open, and a finished batch shows who got the message',
+    async () => {
+      await admin.goto('/admin/provider-credentials');
+      await admin.press('button', 'Example JSON shapes');
+      await admin.fill('Expires at (optional)', '2030-01-01T09:00');
+      const p = await as('aspen.comms');
+      const path = await draft(p, {
+        name: 'Folds',
+        message: 'SIM-Y Folds.',
+        audiences: [{ name: 'Ward council' }],
+      });
+      await p.goto(path);
+      await openTab(p, /Content/);
+      await p.press('button', 'Images & assets');
+      await p.press('button', 'Generate image with AI');
+      await p.press(
+        'button',
+        'Clear',
+        p.document.querySelector('#channel-Email').closest('.channel-block'),
+      );
+      await p.goto(world.notes['campaign Ward temple night'] ?? '');
+      await openTab(p, /Approve/);
+      await p.press('button', /^Batch/);
+      if (!/Recipients in this batch/.test(p.main())) throw new Error(p.main().slice(-300));
     },
   );
 

@@ -282,7 +282,7 @@ export async function months(): Promise<void> {
       'missing',
       'audit.older',
       'Older entries can be reached',
-      /older|next|more|page/i.test(p.main()) || rows < 20,
+      p.has('button', /older|next|more/i) || p.has('link', /older|next page/i) || rows < 20,
       `It shows the latest ${rows} events and stops. There is no date filter and no next page.`,
     );
     await p.fill('Action contains', 'login');
@@ -462,7 +462,7 @@ async function event(week: number, label: string): Promise<void> {
           'Every Sunday starts from an empty page; only a translation can be copied.',
         );
     });
-  if (week === 14)
+  if (week === 13)
     await step(
       'birthday',
       'Someone who turned 18 leaves the Youth audience and joins Adults',
@@ -496,15 +496,17 @@ async function event(week: number, label: string): Promise<void> {
       await p.fill('Add an organization', 'Fictional Activities');
       await p.press('button', 'Add');
       await p.goto('/admin/organizations');
-      const box = [...p.document.querySelectorAll('.app-shell__main input')].find(
-        (i: any) => i.value === 'Fictional Activities',
-      ) as any;
-      if (!box) throw new Error('Not added.');
-      const item = box.closest('li');
+      // The list is drawn again after each change, so the row is looked up each time.
+      const row = (name: string): any =>
+        [...p.document.querySelectorAll('.app-shell__main li input')]
+          .find((i: any) => i.value === name)
+          ?.closest('li');
+      if (!row('Fictional Activities')) throw new Error('Not added.');
+      const item = row('Fictional Activities');
       await p.fill('Name', 'Fictional Fun Committee', item);
       await p.press('button', 'Rename', item);
       p.dialogs = [];
-      await p.press('button', 'Remove', item);
+      await p.press('button', 'Remove', row('Fictional Fun Committee'));
       await p.goto('/admin/organizations');
       if (
         [...p.document.querySelectorAll('input')].some(
@@ -549,7 +551,7 @@ async function event(week: number, label: string): Promise<void> {
           world.notes['bulletin Aspen News W01'] ?? '',
         ]) {
           await p.goto(path);
-          if (!/not found/i.test(p.main()))
+          if (!/not found|no longer exists/i.test(p.main()))
             throw new Error(`${path} shows: ${p.main().slice(0, 200)}`);
         }
         const stake = await as('juniper.admin');

@@ -283,9 +283,10 @@ export class Person {
   }
 
   /** One link of each kind on the page, by name, for trying each kind once. */
-  linkKinds(): Map<string, string> {
+  linkKinds(withMenu: boolean): Map<string, string> {
     const kinds = new Map<string, string>();
-    for (const el of this.controls(this.document.querySelector('.app-shell__main') ?? this.document)) {
+    const page = withMenu ? null : this.document.querySelector('.app-shell__main');
+    for (const el of this.controls(page ?? this.document)) {
       if (
         getRole(el) !== 'link' ||
         /^(https?:|mailto:|otpauth:)/.test(el.getAttribute('href') ?? '')
