@@ -58,3 +58,6 @@ packages/database/generated/
 node-compile-cache/
 apps/web-e2e/.coverage/
 apps/web-e2e/.manual/
+
+# Stake simulation output
+apps/web-e2e/stake-sim/.run/

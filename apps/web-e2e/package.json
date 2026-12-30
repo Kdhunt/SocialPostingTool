@@ -16,8 +16,11 @@
   },
   "devDependencies": {
     "@playwright/test": "^1.49.1",
-    "@ward-comms/api-client": "workspace:*",
     "@types/node": "^20.14.15",
+    "@ward-comms/api-client": "workspace:*",
+    "dom-accessibility-api": "0.5.16",
+    "esbuild": "^0.25.0",
+    "happy-dom": "20",
     "tsx": "^4.19.0",
     "typescript": "^5.5.4"
   }

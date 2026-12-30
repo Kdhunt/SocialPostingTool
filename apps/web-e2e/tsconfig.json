@@ -7,5 +7,5 @@
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "types": ["node"]
   },
-  "include": ["playwright*.ts", "mock-ward/**/*.ts", "tests/**/*.ts"]
+  "include": ["playwright*.ts", "mock-ward/**/*.ts", "stake-sim/**/*.ts", "tests/**/*.ts"]
 }
