@@ -1,7 +1,7 @@
 /** Every role opens every page: what they can reach, what they are refused, and whether a link they are shown lets them down. */
 import type { Person } from '../browser';
 import { PAGES } from '../pages';
-import { as, check, step, visitor, world } from '../story';
+import { as, check, remember, step, visitor, world } from '../story';
 
 const REFUSED = /doesn’t include access/;
 
@@ -106,4 +106,5 @@ export async function roles(): Promise<void> {
       if (!/not found/i.test(p.text())) throw new Error(p.text().slice(0, 200));
     },
   );
+  remember();
 }
