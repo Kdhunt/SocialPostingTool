@@ -210,6 +210,7 @@ test.describe('Audiences as ward admin', () => {
       data: { personId: ward.people.gideon },
     });
     await open(page, `/audiences/${audience.id}`);
+    acceptNextDialog(page);
     await page.getByRole('button', { name: 'Delete permanently' }).click();
     await expect(page.getByRole('alert')).toBeVisible();
     await heading(page, audience.name);
@@ -220,16 +221,13 @@ test.describe('Audiences as ward admin', () => {
       .getByRole('button', { name: 'Remove' })
       .click();
     await expect(page.getByRole('heading', { name: 'Members (0)' })).toBeVisible();
+    acceptNextDialog(page);
     await page.getByRole('button', { name: 'Delete permanently' }).click();
     await expect(page).toHaveURL(/\/audiences$/);
     await expect(page.getByRole('link', { name: audience.name })).toHaveCount(0);
   });
 
   test('“Delete permanently” asks for confirmation first', async ({ page, api }) => {
-    test.fail(
-      true,
-      'UX gap: "Delete permanently" deletes immediately with no confirmation (bulletin and organization deletes do confirm).',
-    );
     const audience = await createAudience(await api('wardAdmin'));
     await open(page, `/audiences/${audience.id}`);
     let asked = false;
