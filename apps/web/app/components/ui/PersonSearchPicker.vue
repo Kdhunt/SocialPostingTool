@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { personDisplayName } from '@ward-comms/domain';
 import type { PersonSummaryDto } from '@ward-comms/validation';
 
 const props = withDefaults(
@@ -56,7 +57,7 @@ function onInput(): void {
 }
 
 function choosePerson(person: PersonSummaryDto): void {
-  const displayName = person.preferredName ?? `${person.firstName} ${person.lastName}`;
+  const displayName = personDisplayName(person);
   selectedLabel.value = displayName;
   query.value = displayName;
   results.value = [];
@@ -94,7 +95,7 @@ function clearSelection(): void {
     <ul v-else-if="results.length > 0" class="picker__results" role="listbox" :aria-label="label">
       <li v-for="person in results" :key="person.id">
         <button type="button" class="picker__option" role="option" :disabled="disabled" @click="choosePerson(person)">
-          <span class="picker__name">{{ person.preferredName ?? `${person.firstName} ${person.lastName}` }}</span>
+          <span class="picker__name">{{ personDisplayName(person) }}</span>
           <span v-if="person.primaryHouseholdName" class="picker__meta">{{ person.primaryHouseholdName }}</span>
         </button>
       </li>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import type { HouseholdListResponse } from '@ward-comms/validation';
 import { useApiClient } from '~/composables/useApiClient';
 
@@ -11,11 +11,21 @@ type ListState =
 const client = useApiClient();
 const { canUseArea } = useAppNavigation();
 const listState = ref<ListState>({ kind: 'loading' });
+const filter = ref('');
+const includeInactive = ref(false);
+
+const visibleHouseholds = computed(() => {
+  if (listState.value.kind !== 'loaded') return [];
+  const term = filter.value.trim().toLowerCase();
+  return listState.value.households.filter((household) =>
+    `${household.name} ${household.addressLine1 ?? ''}`.toLowerCase().includes(term),
+  );
+});
 
 async function load(): Promise<void> {
   listState.value = { kind: 'loading' };
   try {
-    const { households } = await client.listHouseholds();
+    const { households } = await client.listHouseholds(includeInactive.value);
     listState.value = { kind: 'loaded', households };
   } catch (error) {
     listState.value = {
@@ -40,21 +50,40 @@ onMounted(async () => {
       </div>
     </header>
 
+    <div class="households-page__filter">
+      <label for="household-filter">Search by name or address</label>
+      <input id="household-filter" v-model="filter" class="form-control" type="search" />
+      <label>
+        <input v-model="includeInactive" type="checkbox" @change="load" />
+        Include inactive households
+      </label>
+    </div>
+
     <p v-if="listState.kind === 'loading'">Loading…</p>
     <p v-else-if="listState.kind === 'error'" role="alert" class="households-page__error">{{ listState.message }}</p>
     <p v-else-if="listState.households.length === 0">No households yet.</p>
 
+    <p v-else-if="visibleHouseholds.length === 0">No households match.</p>
+
     <ul v-else class="households-page__list">
-      <li v-for="household in listState.households" :key="household.id">
+      <li v-for="household in visibleHouseholds" :key="household.id">
         <NuxtLink :to="`/directory/households/${household.id}`">{{ household.name }}</NuxtLink>
+        <span v-if="household.addressLine1" class="households-page__count">{{ household.addressLine1 }}</span>
         <span v-if="!household.isActive" class="households-page__tag">Inactive</span>
-        <span class="households-page__count">{{ household.memberCount }} member(s)</span>
+        <span class="households-page__count">{{ household.memberCount }} {{ household.memberCount === 1 ? 'member' : 'members' }}</span>
       </li>
     </ul>
   </main>
 </template>
 
 <style scoped>
+.households-page__filter {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-bottom: 1rem;
+}
+
 .households-page {
   max-width: 40rem;
   margin: 2rem auto;

@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
+import { ref } from 'vue';
 import { navigateTo } from '#imports';
+import { createPersonRequestSchema } from '@ward-comms/validation';
 import { useApiClient } from '~/composables/useApiClient';
 
 const client = useApiClient();
@@ -13,20 +14,37 @@ const dateOfBirth = ref('');
 const errorMessage = ref<string | null>(null);
 const submitting = ref(false);
 
-onMounted(async () => {
-});
+/** Asks before adding a second record for a name that is already in the directory, active or not. */
+async function confirmNotAlreadyThere(first: string, last: string): Promise<boolean> {
+  const { people } = await client.searchPeople({ query: `${first} ${last}`, includeInactive: true });
+  const twin = people.find(
+    (person) =>
+      person.firstName.toLowerCase() === first.toLowerCase() && person.lastName.toLowerCase() === last.toLowerCase(),
+  );
+  if (!twin) return true;
+  return window.confirm(
+    `${twin.firstName} ${twin.lastName} is already in the directory${twin.isActive ? '' : ', marked inactive'}. Add another person with the same name?`,
+  );
+}
 
 async function onSubmit(): Promise<void> {
   errorMessage.value = null;
+  const parsed = createPersonRequestSchema.safeParse({
+    firstName: firstName.value,
+    lastName: lastName.value,
+    preferredName: preferredName.value.trim() || undefined,
+    gender: gender.value,
+    dateOfBirth: dateOfBirth.value || undefined,
+  });
+  if (!parsed.success) {
+    errorMessage.value = parsed.error.issues.map((issue) => issue.message).join(' ');
+    return;
+  }
+
   submitting.value = true;
   try {
-    const person = await client.createPerson({
-      firstName: firstName.value,
-      lastName: lastName.value,
-      preferredName: preferredName.value || undefined,
-      gender: gender.value,
-      dateOfBirth: dateOfBirth.value || undefined,
-    });
+    if (!(await confirmNotAlreadyThere(parsed.data.firstName, parsed.data.lastName))) return;
+    const person = await client.createPerson(parsed.data);
     await navigateTo(`/directory/people/${person.id}`);
   } catch (error) {
     errorMessage.value = apiErrorMessage(error, 'Unable to create person.');

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import { useRoute } from '#imports';
+import { personDisplayName } from '@ward-comms/domain';
 import type { PersonDetailDto } from '@ward-comms/validation';
 import { useApiClient } from '~/composables/useApiClient';
 
@@ -15,6 +16,7 @@ const canEdit = computed(() => canUseArea('directoryWrite'));
 
 const pageState = ref<PageState>({ kind: 'loading' });
 const actionError = ref<string | null>(null);
+const successMessage = ref<string | null>(null);
 
 const editFirstName = ref('');
 const editLastName = ref('');
@@ -31,6 +33,7 @@ const relationshipType = ref<
 >('Spouse');
 
 const householdIdInput = ref('');
+const householdRole = ref<'Head' | 'Member'>('Member');
 const endOtherMemberships = ref(true);
 
 const activeTab = ref('profile');
@@ -52,7 +55,7 @@ const breadcrumbs = computed(() => {
     return [{ label: 'Directory', to: '/directory' }, { label: 'Person' }];
   }
   const person = pageState.value.person;
-  const name = person.preferredName ?? `${person.firstName} ${person.lastName}`;
+  const name = personDisplayName(person);
   return [{ label: 'Directory', to: '/directory' }, { label: name }];
 });
 
@@ -83,26 +86,36 @@ onMounted(async () => {
   await load();
 });
 
-function withActionErrorHandling(action: () => Promise<PersonDetailDto>): () => Promise<void> {
+function withActionErrorHandling(
+  action: () => Promise<PersonDetailDto>,
+  success: string | null = null,
+): () => Promise<void> {
   return async () => {
     actionError.value = null;
+    successMessage.value = null;
     try {
       const person = await action();
       pageState.value = { kind: 'loaded', person };
+      successMessage.value = success;
     } catch (error) {
       actionError.value = apiErrorMessage(error, 'Action failed.');
     }
   };
 }
 
-const saveBasicInfo = withActionErrorHandling(() =>
-  client.updatePerson(personId, {
-    firstName: editFirstName.value,
-    lastName: editLastName.value,
-    preferredName: editPreferredName.value || null,
-    gender: editGender.value,
-    dateOfBirth: editDateOfBirth.value || null,
-  }),
+const saveBasicInfo = withActionErrorHandling(
+  () =>
+    client.updatePerson(personId, {
+      firstName: editFirstName.value,
+      lastName: editLastName.value,
+      preferredName: editPreferredName.value || null,
+      gender: editGender.value,
+      // A hidden date of birth is left alone, not sent back empty.
+      ...(pageState.value.kind === 'loaded' && pageState.value.person.restricted
+        ? {}
+        : { dateOfBirth: editDateOfBirth.value || null }),
+    }),
+  'Profile saved.',
 );
 
 const addContactMethod = withActionErrorHandling(async () => {
@@ -139,6 +152,7 @@ function archiveRelationship(relationshipId: string): Promise<void> {
 const addHouseholdMembership = withActionErrorHandling(async () => {
   const result = await client.addHouseholdMembership(personId, {
     householdId: householdIdInput.value,
+    householdRole: householdRole.value,
     endOtherCurrentMemberships: endOtherMemberships.value,
   });
   householdIdInput.value = '';
@@ -168,7 +182,7 @@ const restorePerson = withActionErrorHandling(async () => {
     <UiAlertBanner v-else-if="pageState.kind === 'error'">{{ pageState.message }}</UiAlertBanner>
 
     <template v-else-if="pageState.kind === 'loaded'">
-      <LayoutPageHeader :title="pageState.person.preferredName ?? `${pageState.person.firstName} ${pageState.person.lastName}`">
+      <LayoutPageHeader :title="personDisplayName(pageState.person)">
         <template #actions>
           <span v-if="!pageState.person.isActive" class="status-pill status-pill--muted">Inactive</span>
           <span v-if="pageState.person.isMinor" class="status-pill status-pill--warning">Minor</span>
@@ -176,6 +190,7 @@ const restorePerson = withActionErrorHandling(async () => {
       </LayoutPageHeader>
 
       <UiAlertBanner v-if="actionError">{{ actionError }}</UiAlertBanner>
+      <UiAlertBanner v-if="successMessage" tone="success">{{ successMessage }}</UiAlertBanner>
 
       <UiAlertBanner v-if="!canEdit" tone="info">You can view this record but your role can’t change it.</UiAlertBanner>
 
@@ -252,7 +267,7 @@ const restorePerson = withActionErrorHandling(async () => {
             <li v-for="membership in pageState.person.householdMemberships" :key="membership.id" class="item-list__row">
               <div>
                 <NuxtLink :to="`/directory/households/${membership.householdId}`">{{ membership.householdName }}</NuxtLink>
-                <p class="hint">{{ membership.householdRole }}</p>
+                <p class="hint">{{ householdRoleLabel(membership.householdRole) }}</p>
               </div>
               <UiAppButton v-if="canEdit && !membership.endedAt" variant="ghost" type="button" @click="endHouseholdMembership(membership.id)">
                 End membership
@@ -262,6 +277,12 @@ const restorePerson = withActionErrorHandling(async () => {
           </ul>
           <form v-if="canEdit" class="form-stack" novalidate @submit.prevent="addHouseholdMembership">
             <UiHouseholdSearchPicker input-id="household-picker" @select="onHouseholdSelected" />
+            <UiFormField label="Role in this household" input-id="household-role">
+              <select id="household-role" v-model="householdRole" class="form-control">
+                <option value="Member">{{ householdRoleLabel('Member') }}</option>
+                <option value="Head">{{ householdRoleLabel('Head') }}</option>
+              </select>
+            </UiFormField>
             <label class="checkbox-row">
               <input v-model="endOtherMemberships" type="checkbox" />
               End other current household memberships
