@@ -15,7 +15,11 @@ import type {
 import { normalizeEmail, validatePasswordStrength } from '@ward-comms/domain';
 import { AuditService } from '../audit/audit.service.js';
 import { PasswordHasherService } from '../auth/password-hasher.service.js';
-import { UserRepository } from '../auth/repositories/user.repository.js';
+import {
+  ONLY_ADMINISTRATOR_MESSAGE,
+  UserRepository,
+  WARD_ADMIN_ROLE,
+} from '../auth/repositories/user.repository.js';
 import { SessionRepository } from '../auth/repositories/session.repository.js';
 import { RoleRepository } from './repositories/role.repository.js';
 import { AccountEmailService } from '../messaging/account-email.service.js';
@@ -164,6 +168,13 @@ export class UsersAdminService {
       throw new BadRequestException('One or more role IDs are invalid.');
     }
     this.rejectPlatformAdminAssignment(roleRows);
+
+    if (
+      !roleRows.some((role) => role.name === WARD_ADMIN_ROLE) &&
+      (await this.users.isOnlyActiveAdministrator(wardId, userId))
+    ) {
+      throw new ConflictException(ONLY_ADMINISTRATOR_MESSAGE);
+    }
 
     const nextRoleIds = [...roleIds];
     if (await this.users.hasRole(userId, PLATFORM_ADMIN_ROLE)) {

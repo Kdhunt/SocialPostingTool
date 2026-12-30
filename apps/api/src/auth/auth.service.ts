@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Inject,
   Injectable,
@@ -35,7 +36,7 @@ import { PasswordHasherService } from './password-hasher.service.js';
 import { WardCodeHasherService } from './ward-code-hasher.service.js';
 import { UnitCodeLookupService } from './unit-code-lookup.service.js';
 import { SessionRepository, type SessionWithUser } from './repositories/session.repository.js';
-import { UserRepository } from './repositories/user.repository.js';
+import { ONLY_ADMINISTRATOR_MESSAGE, UserRepository } from './repositories/user.repository.js';
 import { WardCodeRepository } from './repositories/ward-code.repository.js';
 import {
   decryptProviderSecret,
@@ -906,6 +907,9 @@ export class AuthService {
     const target = await this.users.findById(targetUserId);
     if (!target || target.wardId !== actor.wardId) {
       throw new NotFoundException('User not found.');
+    }
+    if (await this.users.isOnlyActiveAdministrator(target.wardId, targetUserId)) {
+      throw new ConflictException(ONLY_ADMINISTRATOR_MESSAGE);
     }
     const actorUserId = actor.userId;
     await this.users.disable(targetUserId);

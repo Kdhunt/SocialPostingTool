@@ -211,6 +211,7 @@ async function emailVerification(user: UserSummaryDto): Promise<void> {
 
 async function submitResetPassword(userId: string): Promise<void> {
   actionError.value = null;
+  successMessage.value = null;
   resetPasswordError.value = null;
 
   const parsed = resetPasswordRequestSchema.safeParse({ password: resetPasswordValue.value });
@@ -225,6 +226,7 @@ async function submitResetPassword(userId: string): Promise<void> {
     await client.resetUserPassword(userId, parsed.data.password);
     resettingUserId.value = null;
     resetPasswordValue.value = '';
+    successMessage.value = 'The new password is set and they were signed out everywhere. Pass it on securely; it was not emailed.';
     await load();
   } catch (error) {
     const zodFields = fieldErrorsFromUnknown(error);
@@ -247,9 +249,11 @@ function startEditRoles(user: UserSummaryDto): void {
 
 async function saveRoles(userId: string): Promise<void> {
   actionError.value = null;
+  successMessage.value = null;
   try {
     await client.assignUserRoles(userId, editRoleIds.value);
     editingUserId.value = null;
+    successMessage.value = 'Roles saved.';
     await load();
   } catch (error) {
     actionError.value = apiErrorMessage(error, 'Unable to update roles.');
@@ -361,9 +365,13 @@ function toggleEditRole(roleId: string, checked: boolean): void {
               <input
                 type="checkbox"
                 :checked="newRoleIds.includes(role.id)"
+                :aria-describedby="`new-role-${role.id}`"
                 @change="toggleNewRole(role.id, ($event.target as HTMLInputElement).checked)"
               />
               {{ role.name }}
+              <span v-if="role.description" :id="`new-role-${role.id}`" class="admin-page__hint" aria-hidden="true">
+                {{ role.description }}
+              </span>
             </label>
             <p v-if="fieldErrors.roleIds" id="new-roles-error" class="admin-page__error" role="alert">
               {{ fieldErrors.roleIds }}
@@ -478,9 +486,13 @@ function toggleEditRole(roleId: string, checked: boolean): void {
                   <input
                     type="checkbox"
                     :checked="editRoleIds.includes(role.id)"
+                    :aria-describedby="`edit-role-${role.id}`"
                     @change="toggleEditRole(role.id, ($event.target as HTMLInputElement).checked)"
                   />
                   {{ role.name }}
+                  <span v-if="role.description" :id="`edit-role-${role.id}`" class="admin-page__hint" aria-hidden="true">
+                    {{ role.description }}
+                  </span>
                 </label>
               </fieldset>
               <button type="submit">Save roles</button>
