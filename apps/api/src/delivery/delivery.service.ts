@@ -4,14 +4,8 @@ import type { Campaign, CommunicationChannel } from '@prisma/client';
 import type { AppConfig } from '@ward-comms/config';
 import {
   computeBatchIdempotencyKey,
-  computeSkippedRecipientIdempotencyKey,
-  expandDeliveryRecipients,
   isValidCampaignStatusTransition,
-  resolveEffectiveImageAssetId,
-  resolveEffectiveText,
-  type AudienceMembershipSet,
-  type ExpansionContactMethod,
-  type ExpansionDestination,
+  planDeliveryRecipients,
 } from '@ward-comms/domain';
 import type { DeliveryBatchDetailDto, DeliveryBatchSummaryDto } from '@ward-comms/validation';
 import { processDeliveryRecipient } from '@ward-comms/worker/delivery';
@@ -30,10 +24,7 @@ import { PersonRepository } from '../directory/repositories/person.repository.js
 import { PrismaService } from '../prisma/prisma.service.js';
 import { DeliveryQueueService } from './delivery-queue.service.js';
 import { DeliveryBatchRepository } from './repositories/delivery-batch.repository.js';
-import {
-  DeliveryRecipientRepository,
-  type CreateDeliveryRecipientInput,
-} from './repositories/delivery-recipient.repository.js';
+import { DeliveryRecipientRepository } from './repositories/delivery-recipient.repository.js';
 
 export interface DeliveryActionContext {
   actorUserId: string;
@@ -131,7 +122,7 @@ export class DeliveryService {
     });
 
     if (wasCreated) {
-      if (campaign.status === 'Approved') {
+      if (campaign.status !== 'Sending') {
         await this.campaigns.updateStatus(campaignId, 'Sending');
         await this.audit.record({
           wardId,
@@ -139,7 +130,7 @@ export class DeliveryService {
           action: 'campaign.status_changed',
           entityType: 'Campaign',
           entityId: campaignId,
-          metadata: { from: 'Approved', to: 'Sending' },
+          metadata: { from: campaign.status, to: 'Sending' },
           ipAddress: context.ipAddress,
           userAgent: context.userAgent,
         });
@@ -187,6 +178,42 @@ export class DeliveryService {
   }
 
   /**
+   * Tries the recipients that were not delivered once more, for example after
+   * a Facebook Page has been connected again or a wrong address corrected.
+   * Only rows that failed for good are touched, so nobody who already has the
+   * message gets it twice. People who have since withdrawn consent, removed
+   * the address or been marked inactive stay as they are. Earlier attempts
+   * remain in the record.
+   */
+  async retryFailed(
+    wardId: string,
+    campaignId: string,
+    batchId: string,
+    context: DeliveryActionContext,
+  ): Promise<DeliveryBatchDetailDto> {
+    await this.getBatch(wardId, campaignId, batchId);
+    const reopened = await this.recipients.reopenFailed(batchId);
+    if (reopened.length === 0) {
+      throw new BadRequestException('There is nobody left to try again.');
+    }
+    await this.batches.setStatus(batchId, 'Running', null);
+    await this.batches.recomputeCounts(batchId);
+    await this.audit.record({
+      wardId,
+      actorUserId: context.actorUserId,
+      action: 'delivery.batch.retried',
+      entityType: 'DeliveryBatch',
+      entityId: batchId,
+      metadata: { campaignId, recipients: reopened.length },
+      ipAddress: context.ipAddress,
+      userAgent: context.userAgent,
+    });
+    await Promise.allSettled(reopened.map((id) => this.queue.enqueueRetry(id, 0)));
+    await this.kickPendingRecipients(reopened);
+    return this.getBatch(wardId, campaignId, batchId);
+  }
+
+  /**
    * Process a bounded set of pending recipients in this request so Send now
    * does not wait solely for Vercel Cron / the worker. Remaining jobs stay
    * on Redis for `/api/cron/process-delivery-queue`. Claim guards prevent
@@ -227,105 +254,43 @@ export class DeliveryService {
     deliveryBatchId: string,
     version: CampaignVersionWithDetails,
   ): Promise<void> {
-    const membershipSets: AudienceMembershipSet[] = await Promise.all(
+    const audiences = await Promise.all(
       version.audiences.map(async (audience) => ({
         audienceGroupId: audience.audienceGroupId,
-        personIds: await this.audienceMembers.listPersonIds(audience.audienceGroupId),
+        overrideText: audience.overrideText,
+        overrideImageAssetId: audience.overrideImageAssetId,
+        personIds: await this.audienceMembers.listActivePersonIds(audience.audienceGroupId),
       })),
     );
 
-    const allPersonIds = [...new Set(membershipSets.flatMap((set) => set.personIds))];
-    const contactMethodRows = await this.contactMethods.listForPersons(allPersonIds);
-    const expansionContactMethods: ExpansionContactMethod[] = contactMethodRows.map((method) => ({
-      contactMethodId: method.id,
-      personId: method.personId,
-      type: method.type,
-      consentStatus: method.consent?.status ?? 'Unknown',
-      archivedAt: method.archivedAt,
-    }));
-
-    const expansionDestinations: ExpansionDestination[] = version.destinations
-      .filter((link) => link.destination.archivedAt === null)
-      .map((link) => ({
-        destinationId: link.destinationId,
-        channel: link.destination.channel as CommunicationChannel,
-      }));
-
-    const { recipients: expanded, skipped } = expandDeliveryRecipients({
-      audienceMemberships: membershipSets,
-      destinations: expansionDestinations,
-      contactMethods: expansionContactMethods,
+    const contactMethodRows = await this.contactMethods.listForPersons([
+      ...new Set(audiences.flatMap((audience) => audience.personIds)),
+    ]);
+    const planned = planDeliveryRecipients({
+      baseMessage: version.baseMessage,
+      baseImageAssetId: version.baseImageAssetId,
+      overlapResolutionStrategy: version.overlapResolutionStrategy,
+      preferSpecificAudienceGroupId: version.preferSpecificAudienceGroupId,
+      audiences,
+      channelTexts: version.channelVersions,
+      destinations: version.destinations
+        .filter((link) => link.destination.archivedAt === null)
+        .map((link) => ({
+          destinationId: link.destinationId,
+          channel: link.destination.channel as CommunicationChannel,
+        })),
+      contactMethods: contactMethodRows.map((method) => ({
+        contactMethodId: method.id,
+        personId: method.personId,
+        type: method.type,
+        value: method.value,
+        consentStatus: method.consent?.status ?? 'Unknown',
+        archivedAt: method.archivedAt,
+      })),
     });
-
-    const audienceById = new Map(version.audiences.map((a) => [a.audienceGroupId, a]));
-    const channelTextByChannel = new Map(version.channelVersions.map((c) => [c.channel, c.text]));
-
-    const recipientRows: CreateDeliveryRecipientInput[] = expanded.map((recipient) => {
-      if (recipient.kind === 'person') {
-        const primaryAudienceGroupId = recipient.sourceAudienceGroupIds[0] ?? null;
-        const override = primaryAudienceGroupId ? audienceById.get(primaryAudienceGroupId) : undefined;
-        return {
-          id: randomUUID(),
-          deliveryBatchId,
-          personId: recipient.personId,
-          channel: recipient.channel,
-          destinationId: recipient.destinationId,
-          contactMethodId: recipient.contactMethodId,
-          sourceAudienceGroupId: primaryAudienceGroupId,
-          idempotencyKey: recipient.idempotencyKey,
-          status: 'Pending',
-          skipReason: null,
-          resolvedText: resolveEffectiveText({
-            baseMessage: version.baseMessage,
-            channelText: channelTextByChannel.get(recipient.channel) ?? null,
-            audienceOverrideText: override?.overrideText ?? null,
-          }),
-          resolvedImageAssetId: resolveEffectiveImageAssetId({
-            baseImageAssetId: version.baseImageAssetId,
-            audienceOverrideImageAssetId: override?.overrideImageAssetId ?? null,
-          }),
-        };
-      }
-      return {
-        id: randomUUID(),
-        deliveryBatchId,
-        personId: null,
-        channel: 'FacebookPage',
-        destinationId: recipient.destinationId,
-        contactMethodId: null,
-        sourceAudienceGroupId: null,
-        idempotencyKey: recipient.idempotencyKey,
-        status: 'Pending',
-        skipReason: null,
-        resolvedText: resolveEffectiveText({
-          baseMessage: version.baseMessage,
-          channelText: channelTextByChannel.get('FacebookPage') ?? null,
-          audienceOverrideText: null,
-        }),
-        resolvedImageAssetId: resolveEffectiveImageAssetId({
-          baseImageAssetId: version.baseImageAssetId,
-          audienceOverrideImageAssetId: null,
-        }),
-      };
-    });
-
-    const skippedRows: CreateDeliveryRecipientInput[] = skipped.map((skip) => ({
-      id: randomUUID(),
-      deliveryBatchId,
-      personId: skip.personId,
-      channel: skip.channel,
-      destinationId: null,
-      contactMethodId: null,
-      sourceAudienceGroupId: skip.sourceAudienceGroupIds[0] ?? null,
-      idempotencyKey: computeSkippedRecipientIdempotencyKey({
-        channel: skip.channel,
-        personId: skip.personId,
-      }),
-      status: 'Skipped',
-      skipReason: skip.reason,
-    }));
-
-    await this.recipients.createMany([...recipientRows, ...skippedRows]);
+    await this.recipients.createMany(
+      planned.map((recipient) => ({ id: randomUUID(), deliveryBatchId, ...recipient })),
+    );
   }
 
   private async assertCampaignInWard(wardId: string, campaignId: string): Promise<Campaign> {

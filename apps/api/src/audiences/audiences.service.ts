@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma, type CommunicationChannel } from '@prisma/client';
-import { checkAudienceSafeToDelete, findPeopleMatchingRules, isDuplicateMembership, isMinor, isValidAudienceMembershipRules, mergeAudienceMemberships, type AudienceMembershipRules, type PersonForRuleEvaluation } from '@ward-comms/domain';
+import { checkAudienceSafeToDelete, findPeopleMatchingRules, isDuplicateMembership, isMinor, isValidAudienceMembershipRules, mergeAudienceMemberships, personDisplayName, type AudienceMembershipRules, type PersonForRuleEvaluation } from '@ward-comms/domain';
 import type {
   AddAudienceDestinationRequest,
   AddAudienceMemberRequest,
@@ -466,7 +466,7 @@ export class AudiencesService {
       const person = peopleById.get(entry.personId);
       return {
         personId: entry.personId,
-        displayName: person ? (person.preferredName ?? `${person.firstName} ${person.lastName}`) : 'Unknown',
+        displayName: person ? personDisplayName(person) : 'Unknown',
         isMinor: person ? isMinor(person.dateOfBirth) : false,
         audienceGroupIds: entry.audienceGroupIds,
       };
@@ -510,7 +510,7 @@ export class AudiencesService {
       membershipRules: (group.membershipRules as AudienceGroupDetailDto['membershipRules']) ?? null,
       members: group.members.map((membership) => ({
         personId: membership.person.id,
-        displayName: membership.person.preferredName ?? `${membership.person.firstName} ${membership.person.lastName}`,
+        displayName: personDisplayName(membership.person),
         isMinor: isMinor(membership.person.dateOfBirth),
         isActive: membership.person.archivedAt === null,
         source: membership.source as 'Manual' | 'Rules',
@@ -542,7 +542,7 @@ export class AudiencesService {
       .filter((person) => matchingIds.has(person.id))
       .map((person) => ({
         personId: person.id,
-        displayName: person.preferredName ?? `${person.firstName} ${person.lastName}`,
+        displayName: personDisplayName(person),
         dateOfBirth: person.dateOfBirth,
       }));
   }

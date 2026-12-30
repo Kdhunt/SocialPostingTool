@@ -4,6 +4,8 @@
 // destinations" — this is where those three checks live as pure,
 // independently testable rules.
 
+import { SMS_MAX_LENGTH } from './content-resolution.js';
+
 export interface CampaignSubmissionCheckInput {
   /** Whether the version has a non-empty base message OR every selected audience has its own override text. */
   hasContent: boolean;
@@ -12,6 +14,8 @@ export interface CampaignSubmissionCheckInput {
   activeDestinationCount: number;
   /** True if resolution found at least one destination that is now archived. */
   hasArchivedDestination: boolean;
+  /** Length of the longest text that would go out by SMS; 0 when no active SMS destination is selected. */
+  longestSmsLength: number;
 }
 
 export interface CampaignSubmissionCheck {
@@ -36,6 +40,12 @@ export function validateCampaignForSubmission(input: CampaignSubmissionCheckInpu
 
   if (input.audienceCount > 0 && input.activeDestinationCount === 0) {
     errors.push('The selected audiences have no active communication destination linked. Link a destination before submitting.');
+  }
+
+  if (input.longestSmsLength > SMS_MAX_LENGTH) {
+    errors.push(
+      `The text message is ${input.longestSmsLength} characters long and the limit is ${SMS_MAX_LENGTH}. Add a shorter SMS version under Channel-specific text.`,
+    );
   }
 
   return { valid: errors.length === 0, errors };

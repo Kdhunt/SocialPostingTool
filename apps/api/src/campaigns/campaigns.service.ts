@@ -541,7 +541,7 @@ export class CampaignsService {
     const membershipSets = await Promise.all(
       version.audiences.map(async (audience) => ({
         audienceGroupId: audience.audienceGroupId,
-        personIds: await this.audienceMembers.listPersonIds(audience.audienceGroupId),
+        personIds: await this.audienceMembers.listActivePersonIds(audience.audienceGroupId),
       })),
     );
     const merged = mergeAudienceMemberships(membershipSets);
@@ -723,10 +723,25 @@ export class CampaignsService {
 
   async schedule(wardId: string, campaignId: string, scheduledFor: Date, context: CampaignActionContext): Promise<CampaignDetailDto> {
     const campaign = await this.assertCampaignInWard(wardId, campaignId);
-    this.assertTransition(campaign.status, 'Scheduled');
+    if (campaign.status !== 'Scheduled') this.assertTransition(campaign.status, 'Scheduled');
 
     if (scheduledFor.getTime() <= Date.now()) {
       throw new BadRequestException('The scheduled time must be in the future.');
+    }
+
+    if (campaign.status === 'Scheduled') {
+      await this.schedules.replaceOpenForCampaign({ campaignId, scheduledFor, createdByUserId: context.actorUserId });
+      await this.audit.record({
+        wardId,
+        actorUserId: context.actorUserId,
+        action: 'campaign.rescheduled',
+        entityType: 'Campaign',
+        entityId: campaignId,
+        ipAddress: context.ipAddress,
+        userAgent: context.userAgent,
+        metadata: { scheduledFor: scheduledFor.toISOString() },
+      });
+      return this.get(wardId, campaignId);
     }
 
     await this.schedules.create({ campaignId, scheduledFor, createdByUserId: context.actorUserId });
@@ -751,6 +766,7 @@ export class CampaignsService {
     const campaign = await this.assertCampaignInWard(wardId, campaignId);
     this.assertTransition(campaign.status, 'Cancelled');
     await this.transitionStatus(wardId, campaignId, campaign.status, 'Cancelled', context);
+    await this.schedules.cancelOpenForCampaign(campaignId, new Date());
     return this.get(wardId, campaignId);
   }
 
@@ -859,6 +875,7 @@ export class CampaignsService {
     audienceCount: number;
     activeDestinationCount: number;
     hasArchivedDestination: boolean;
+    longestSmsLength: number;
   }> {
     const hasBaseMessage = Boolean(version.baseMessage && version.baseMessage.trim().length > 0);
     const everyAudienceHasOverride =
@@ -870,11 +887,23 @@ export class CampaignsService {
     // stored rows here catches that case at submission time.
     const hasArchivedDestination = version.destinations.some((d) => d.destination.archivedAt !== null);
 
+    const activeDestinations = version.destinations.filter((d) => d.destination.archivedAt === null);
+    const smsTexts = activeDestinations.some((d) => d.destination.channel === 'Sms')
+      ? version.audiences.map((audience) =>
+          resolveEffectiveText({
+            baseMessage: version.baseMessage,
+            channelText: version.channelVersions.find((c) => c.channel === 'Sms')?.text ?? null,
+            audienceOverrideText: audience.overrideText,
+          }),
+        )
+      : [];
+
     return {
       hasContent: hasBaseMessage || everyAudienceHasOverride,
       audienceCount: version.audiences.length,
-      activeDestinationCount: version.destinations.filter((d) => d.destination.archivedAt === null).length,
+      activeDestinationCount: activeDestinations.length,
       hasArchivedDestination,
+      longestSmsLength: Math.max(0, ...smsTexts.map((text) => text?.length ?? 0)),
     };
   }
 

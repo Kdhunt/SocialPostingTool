@@ -32,7 +32,7 @@ export class CampaignVersionRepository {
       orderBy: { versionNumber: 'desc' },
       include: {
         channelVersions: { select: { channel: true, text: true } },
-        audiences: { include: { audienceGroup: { select: { name: true } } } },
+        audiences: { include: { audienceGroup: { select: { name: true } } }, orderBy: { createdAt: 'asc' } },
         destinations: {
           select: { destinationId: true, destination: { select: { id: true, name: true, channel: true, archivedAt: true } } },
         },
@@ -45,7 +45,7 @@ export class CampaignVersionRepository {
       where: { id: versionId, campaignId },
       include: {
         channelVersions: { select: { channel: true, text: true } },
-        audiences: { include: { audienceGroup: { select: { name: true } } } },
+        audiences: { include: { audienceGroup: { select: { name: true } } }, orderBy: { createdAt: 'asc' } },
         destinations: {
           select: { destinationId: true, destination: { select: { id: true, name: true, channel: true, archivedAt: true } } },
         },

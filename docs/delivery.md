@@ -42,6 +42,11 @@ or live depending on `PROVIDER_MODE`).
   `POST /campaigns/:id/delivery-batches`). If the campaign is already
   `Sending` with pending recipients, this kicks them again (claim guards
   prevent duplicates). The UI labels that action **Retry send**.
+- `POST /campaigns/:id/delivery-batches/:batchId/retry-failed` — tries the
+  recipients that were not delivered once more (after a Page is connected
+  again, or a wrong address corrected). Nobody who has the message gets it
+  again, and people who withdrew consent or were marked inactive since are
+  left alone. Audited as `delivery.batch.retried`.
 - `GET /campaigns/:id/delivery-batches`
 - `GET /campaigns/:id/delivery-batches/:batchId`
 
@@ -88,3 +93,23 @@ Account verification and password-reset emails use a separate
 - When a person belongs to multiple overlapping audiences with different
   overrides, the first contributing audience (stable merge order) wins
   for content resolution.
+  *No longer the case:* the overlap strategy now decides, see below.
+
+## Who gets which version
+
+`planDeliveryRecipients` (`packages/domain/src/delivery/plan-recipients.ts`)
+builds the recipient rows for both `send-now` and the schedule poller, so a
+scheduled campaign and one sent by hand reach the same people with the same
+words, and both match the preview.
+
+- Someone in several selected audiences gets the version that the
+  campaign's overlap strategy picks.
+- People marked inactive are left out, even while they are still listed in
+  an audience.
+- An address or number that several people share gets one copy of the same
+  text. The others are kept as skipped rows with the reason
+  `shared_contact`.
+- A text message over 160 characters blocks submission until a shorter SMS
+  version is added.
+- Destinations are still pooled per campaign: everyone in any selected
+  audience is reached on every channel that any of those audiences uses.

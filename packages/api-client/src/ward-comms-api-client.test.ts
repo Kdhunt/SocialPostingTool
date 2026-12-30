@@ -79,13 +79,21 @@ describe('WardCommsApiClient', () => {
   });
 
   it('builds a directory search query string only from provided fields', async () => {
-    const fetchImpl = vi.fn().mockResolvedValue(new Response(JSON.stringify({ people: [] }), { status: 200 }));
+    const fetchImpl = vi.fn().mockResolvedValue(new Response(JSON.stringify({ people: [], total: 0 }), { status: 200 }));
     const client = new WardCommsApiClient({ baseUrl: 'http://localhost:3001', fetchImpl });
 
     await client.searchPeople({ query: 'Doe', includeInactive: true });
 
     const [url] = fetchImpl.mock.calls[0] as [string];
     expect(url).toBe('http://localhost:3001/directory/people?query=Doe&includeInactive=true');
+  });
+
+  it('carries what is wrong with each field when the API refuses the values sent', async () => {
+    const body = { message: 'Validation failed', issues: ['firstName: First name is required.'] };
+    const fetchImpl = vi.fn().mockResolvedValue(new Response(JSON.stringify(body), { status: 400 }));
+    const client = new WardCommsApiClient({ baseUrl: 'http://localhost:3001', fetchImpl });
+
+    await expect(client.searchPeople({})).rejects.toMatchObject({ status: 400, issues: body.issues });
   });
 
   it('creates a person with the given payload', async () => {

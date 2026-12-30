@@ -99,6 +99,11 @@ Sending → Sent, Cancelled
 Sent, Cancelled → (terminal — no further transitions)
 ```
 
+Scheduling a campaign that is already `Scheduled` keeps the status and
+replaces its open `CampaignSchedule` row. The old row stays with
+`cancelledAt` set, and `campaign.rescheduled` is audited. Cancelling a
+campaign also sets `cancelledAt` on its open schedule.
+
 `CampaignsService` never moves a campaign between two statuses not listed
 above (`isValidCampaignStatusTransition`) and records a `campaign.status_changed`
 `AuditEvent` (with the `from`/`to` status) on every transition, in addition
