@@ -40,6 +40,11 @@ are consistently redacted (returned as `null` / `[]`, with an explicit
 permission. Unknown date of birth fails closed (`isMinor` treats it as a
 minor), so incomplete records default to the more restrictive outcome.
 
+The same rule covers the answer to a change. Someone without the permission
+who saves a minor's record gets the redacted record back, the hidden date of
+birth is kept when the form sends it empty, and setting another one is
+refused.
+
 Directory search summaries (`PersonSummaryDto`) never include date of
 birth or contact methods at all, regardless of permission, since a list
 view has no legitimate need for them.

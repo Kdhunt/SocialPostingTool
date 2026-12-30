@@ -4,6 +4,7 @@ import {
   createContactMethodRequestSchema,
   personDetailSchema,
   personSearchQuerySchema,
+  updateHouseholdRequestSchema,
 } from './directory.schema.js';
 
 describe('createPersonRequestSchema', () => {
@@ -64,5 +65,29 @@ describe('personSearchQuerySchema', () => {
 
   it('allows an empty query object (all fields optional)', () => {
     expect(personSearchQuerySchema.parse({})).toEqual({});
+  });
+});
+
+describe('createPersonRequestSchema', () => {
+  const problems = (input: unknown): string[] => {
+    const result = createPersonRequestSchema.safeParse(input);
+    return result.success ? [] : result.error.issues.map((issue) => issue.message);
+  };
+
+  it('says which name is missing, also when it is only spaces', () => {
+    expect(problems({ firstName: '', lastName: '  ' })).toEqual(['First name is required.', 'Last name is required.']);
+  });
+
+  it('refuses a date of birth in the future', () => {
+    expect(problems({ firstName: 'Ada', lastName: 'Fictional', dateOfBirth: '2991-01-01' })).toEqual([
+      'Date of birth can’t be in the future.',
+    ]);
+    expect(problems({ firstName: 'Ada', lastName: 'Fictional', dateOfBirth: '1991-01-01' })).toEqual([]);
+  });
+});
+
+describe('updateHouseholdRequestSchema', () => {
+  it('lets an address be cleared', () => {
+    expect(updateHouseholdRequestSchema.parse({ addressLine1: null })).toEqual({ addressLine1: null });
   });
 });

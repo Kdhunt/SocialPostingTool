@@ -6,6 +6,7 @@ const validInput = {
   audienceCount: 1,
   activeDestinationCount: 1,
   hasArchivedDestination: false,
+  longestSmsLength: 0,
 };
 
 describe('validateCampaignForSubmission', () => {
@@ -37,12 +38,25 @@ describe('validateCampaignForSubmission', () => {
     expect(result.errors.some((e) => /no active communication destination/.test(e))).toBe(true);
   });
 
+  it('accepts a text message of exactly 160 characters', () => {
+    expect(validateCampaignForSubmission({ ...validInput, longestSmsLength: 160 }).valid).toBe(true);
+  });
+
+  it('rejects a text message over the SMS limit and says how long it is and what to do', () => {
+    const result = validateCampaignForSubmission({ ...validInput, longestSmsLength: 261 });
+    expect(result.valid).toBe(false);
+    expect(result.errors).toEqual([
+      'The text message is 261 characters long and the limit is 160. Add a shorter SMS version under Channel-specific text.',
+    ]);
+  });
+
   it('accumulates every applicable error at once', () => {
     const result = validateCampaignForSubmission({
       hasContent: false,
       audienceCount: 0,
       activeDestinationCount: 0,
       hasArchivedDestination: false,
+      longestSmsLength: 0,
     });
     expect(result.errors).toHaveLength(2);
   });

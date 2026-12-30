@@ -1,7 +1,7 @@
 import type { APIRequestContext, Locator, Page } from '@playwright/test';
 import { AUDIENCES, CAMPAIGNS, unitByKey } from '../../mock-ward/fixture';
 import type { MockWardState } from '../../mock-ward/state';
-import { expect, fill, heading, open, test, unique, reload } from './helpers/fixtures';
+import { acceptNextDialog, expect, fill, heading, open, test, unique, reload } from './helpers/fixtures';
 import { as } from './helpers/sessions';
 
 async function createCampaign(
@@ -394,6 +394,7 @@ test.describe('Campaign editor as ward admin', () => {
     await admin.post(`/campaigns/${campaign.id}/submit`);
     await open(page, `/campaigns/${campaign.id}`);
     await tab(page, 'Approve & send');
+    acceptNextDialog(page);
     await page.getByRole('button', { name: 'Cancel campaign' }).click();
     await status(page, 'Cancelled');
     await expect(page.getByRole('button', { name: 'Cancel campaign' })).toHaveCount(0);
@@ -409,7 +410,7 @@ test.describe('Campaign editor as ward admin', () => {
     const results = page.locator('section', {
       has: page.getByRole('heading', { name: 'Delivery results' }),
     });
-    await expect(results.getByRole('button', { name: /Batch .* — Partial failure/ })).toBeVisible();
+    await expect(results.getByRole('button', { name: /Batch .* — Some not delivered/ })).toBeVisible();
     const row = (name: string, channel: string): Locator =>
       results.locator('li.item-list__row', { hasText: name }).filter({ hasText: channel });
     await expect(row('Aaron Abernathy', 'Email')).toContainText('Sent');
@@ -417,7 +418,7 @@ test.describe('Campaign editor as ward admin', () => {
     await expect(row('Gideon Castellan', 'SMS')).toContainText('Sent');
     await expect(row('Fiona Brightwater', 'Email')).toContainText('Consent not granted');
     await expect(row('Ignatius Delacroix', 'Email')).toContainText('Consent not granted');
-    await expect(row('Harriet Delacroix', 'Email')).toContainText('Dead lettered');
+    await expect(row('Harriet Delacroix', 'Email')).toContainText('Not delivered');
     await expect(row('Harriet Delacroix', 'Email')).toContainText('Simulated permanent failure');
     // A person in several audiences is still contacted once per channel.
     await expect(row('Aaron Abernathy', 'Email')).toHaveCount(1);
@@ -512,7 +513,7 @@ test.describe('Approval workflow across roles', () => {
       await approver.getByRole('button', { name: 'Send now' }).click();
       await status(approver, 'Sent');
       await expect(
-        approver.getByRole('button', { name: /Batch .* — (Completed|Partial failure)/ }),
+        approver.getByRole('button', { name: /Batch .* — (Completed|Some not delivered)/ }),
       ).toBeVisible();
 
       // Sent campaigns appear on the ward's public page.
@@ -546,6 +547,7 @@ test.describe('Approval workflow across roles', () => {
       await page.getByRole('button', { name: 'Schedule send' }).click();
       await status(page, 'Scheduled');
       await expect(page.locator('li', { hasText: 'Scheduled for' })).toBeVisible();
+      acceptNextDialog(page);
       await page.getByRole('button', { name: 'Cancel campaign' }).click();
       await status(page, 'Cancelled');
       await expect(page.getByRole('button', { name: 'Send now' })).toHaveCount(0);
@@ -586,10 +588,6 @@ test.describe('Known campaign issues', () => {
   });
 
   test('cancelling a scheduled campaign marks its schedule cancelled', async ({ api, ward }) => {
-    test.fail(
-      true,
-      'Minor: cancelling leaves CampaignSchedule.cancelledAt empty, so History never shows the schedule as cancelled (the worker still skips it because the campaign is Cancelled).',
-    );
     const admin = await api('wardAdmin');
     const campaign = await createCampaign(admin, ward);
     await admin.post(`/campaigns/${campaign.id}/submit`);
@@ -604,10 +602,6 @@ test.describe('Known campaign issues', () => {
   });
 
   test('history times are shown in the ward’s time zone, not raw UTC', async ({ page, ward }) => {
-    test.fail(
-      true,
-      'AGENTS.md: "Display timestamps using the configured ward time zone." History shows raw ISO UTC strings.',
-    );
     await open(page, `/campaigns/${ward.campaigns.scheduled}`);
     await tab(page, 'Approve & send');
     await expect(page.locator('li', { hasText: 'Scheduled for' })).toBeVisible();

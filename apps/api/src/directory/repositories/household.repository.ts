@@ -80,4 +80,8 @@ export class HouseholdRepository {
   async archive(householdId: string): Promise<void> {
     await this.prisma.client.household.update({ where: { id: householdId }, data: { archivedAt: new Date() } });
   }
+
+  async restore(householdId: string): Promise<void> {
+    await this.prisma.client.household.update({ where: { id: householdId }, data: { archivedAt: null } });
+  }
 }

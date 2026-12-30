@@ -145,21 +145,29 @@ export const personDetailSchema = z.object({
 });
 export type PersonDetailDto = z.infer<typeof personDetailSchema>;
 
+const firstNameSchema = z.string().trim().min(1, 'First name is required.').max(255);
+const lastNameSchema = z.string().trim().min(1, 'Last name is required.').max(255);
+/** Allows one day ahead, because it may already be tomorrow where the ward is. */
+const dateOfBirthSchema = z
+  .string()
+  .date('Enter the date of birth as a full date.')
+  .refine((value) => Date.parse(value) <= Date.now() + 86_400_000, 'Date of birth can’t be in the future.');
+
 export const createPersonRequestSchema = z.object({
-  firstName: z.string().min(1).max(255),
-  lastName: z.string().min(1).max(255),
+  firstName: firstNameSchema,
+  lastName: lastNameSchema,
   preferredName: z.string().max(255).optional(),
   gender: genderSchema.optional(),
-  dateOfBirth: z.string().date().optional(),
+  dateOfBirth: dateOfBirthSchema.optional(),
 });
 export type CreatePersonRequest = z.infer<typeof createPersonRequestSchema>;
 
 export const updatePersonRequestSchema = z.object({
-  firstName: z.string().min(1).max(255).optional(),
-  lastName: z.string().min(1).max(255).optional(),
+  firstName: firstNameSchema.optional(),
+  lastName: lastNameSchema.optional(),
   preferredName: z.string().max(255).nullable().optional(),
   gender: genderSchema.optional(),
-  dateOfBirth: z.string().date().nullable().optional(),
+  dateOfBirth: dateOfBirthSchema.nullable().optional(),
 });
 export type UpdatePersonRequest = z.infer<typeof updatePersonRequestSchema>;
 
@@ -168,11 +176,14 @@ export const personSearchQuerySchema = z.object({
   includeInactive: queryBooleanSchema.optional(),
   householdId: z.string().optional(),
   limit: z.coerce.number().int().min(1).max(200).optional(),
+  offset: z.coerce.number().int().min(0).optional(),
 });
 export type PersonSearchQuery = z.infer<typeof personSearchQuerySchema>;
 
 export const personListResponseSchema = z.object({
   people: z.array(personSummarySchema),
+  /** How many people match in all, beyond this page. */
+  total: z.number().int(),
 });
 export type PersonListResponse = z.infer<typeof personListResponseSchema>;
 
@@ -203,7 +214,7 @@ export const householdDetailSchema = z.object({
 export type HouseholdDetailDto = z.infer<typeof householdDetailSchema>;
 
 export const createHouseholdRequestSchema = z.object({
-  name: z.string().min(1).max(255),
+  name: z.string().trim().min(1, 'Household name is required.').max(255),
   addressLine1: z.string().max(255).optional(),
   addressLine2: z.string().max(255).optional(),
   city: z.string().max(255).optional(),
@@ -213,7 +224,16 @@ export const createHouseholdRequestSchema = z.object({
 });
 export type CreateHouseholdRequest = z.infer<typeof createHouseholdRequestSchema>;
 
-export const updateHouseholdRequestSchema = createHouseholdRequestSchema.partial();
+/** Every address field can be cleared with null; a field left out keeps its value. */
+export const updateHouseholdRequestSchema = z.object({
+  name: createHouseholdRequestSchema.shape.name.optional(),
+  addressLine1: z.string().max(255).nullable().optional(),
+  addressLine2: z.string().max(255).nullable().optional(),
+  city: z.string().max(255).nullable().optional(),
+  state: z.string().max(255).nullable().optional(),
+  postalCode: z.string().max(32).nullable().optional(),
+  country: z.string().max(255).nullable().optional(),
+});
 export type UpdateHouseholdRequest = z.infer<typeof updateHouseholdRequestSchema>;
 
 export const householdListResponseSchema = z.object({
@@ -221,6 +241,8 @@ export const householdListResponseSchema = z.object({
     z.object({
       id: z.string(),
       name: z.string(),
+      /** Tells apart households that share a surname. */
+      addressLine1: z.string().nullable(),
       isActive: z.boolean(),
       memberCount: z.number().int(),
     }),

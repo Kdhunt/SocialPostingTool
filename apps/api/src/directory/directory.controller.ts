@@ -21,10 +21,19 @@ import { CurrentUser } from '../auth/decorators/current-user.decorator.js';
 import { RequirePermission } from '../auth/decorators/require-permission.decorator.js';
 import { SessionAuthGuard, type AuthContext } from '../auth/guards/session-auth.guard.js';
 import { PermissionsGuard } from '../auth/guards/permissions.guard.js';
-import { DirectoryService, MINORS_CONTACT_READ_PERMISSION } from './directory.service.js';
+import {
+  DirectoryService,
+  MINORS_CONTACT_READ_PERMISSION,
+  type DirectoryActionContext,
+} from './directory.service.js';
 
-function buildContext(user: AuthContext['user'], req: Request): { actorUserId: string; ipAddress: string | null; userAgent: string | null } {
-  return { actorUserId: user.id, ipAddress: req.ip ?? null, userAgent: req.headers['user-agent'] ?? null };
+function buildContext(user: AuthContext['user'], req: Request): DirectoryActionContext {
+  return {
+    actorUserId: user.id,
+    ipAddress: req.ip ?? null,
+    userAgent: req.headers['user-agent'] ?? null,
+    canReadMinorContact: user.permissions.includes(MINORS_CONTACT_READ_PERMISSION),
+  };
 }
 
 /**
@@ -46,8 +55,7 @@ export class DirectoryController {
     @CurrentUser() user: AuthContext['user'],
   ): Promise<PersonListResponse> {
     const dto = parseBody(personSearchQuerySchema, query);
-    const people = await this.directory.searchPeople(user.wardId, dto);
-    return { people };
+    return this.directory.searchPeople(user.wardId, dto);
   }
 
   @RequirePermission('directory.read')
@@ -214,6 +222,7 @@ export class DirectoryController {
       households: households.map((household) => ({
         id: household.id,
         name: household.name,
+        addressLine1: household.addressLine1,
         isActive: household.isActive,
         memberCount: household.members.length,
       })),
@@ -260,6 +269,17 @@ export class DirectoryController {
     @Req() req: Request,
   ): Promise<{ ok: true }> {
     await this.directory.archiveHousehold(user.wardId, id, buildContext(user, req));
+    return { ok: true };
+  }
+
+  @RequirePermission('directory.write')
+  @Post('households/:id/restore')
+  async restoreHousehold(
+    @Param('id') id: string,
+    @CurrentUser() user: AuthContext['user'],
+    @Req() req: Request,
+  ): Promise<{ ok: true }> {
+    await this.directory.restoreHousehold(user.wardId, id, buildContext(user, req));
     return { ok: true };
   }
 }

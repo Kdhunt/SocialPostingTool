@@ -18,6 +18,7 @@ const canEdit = computed(() => canUseArea('audiencesManage'));
 
 const pageState = ref<PageState>({ kind: 'loading' });
 const actionError = ref<string | null>(null);
+const successMessage = ref<string | null>(null);
 
 const editName = ref('');
 const editDescription = ref('');
@@ -68,23 +69,30 @@ onMounted(async () => {
   await Promise.all([load(), loadDestinations()]);
 });
 
-function withActionErrorHandling(action: () => Promise<AudienceGroupDetailDto>): () => Promise<void> {
+function withActionErrorHandling(
+  action: () => Promise<AudienceGroupDetailDto>,
+  success: string | null = null,
+): () => Promise<void> {
   return async () => {
     actionError.value = null;
+    successMessage.value = null;
     try {
       const audience = await action();
       pageState.value = { kind: 'loaded', audience };
+      successMessage.value = success;
     } catch (error) {
       actionError.value = apiErrorMessage(error, 'Action failed.');
     }
   };
 }
 
-const saveBasicInfo = withActionErrorHandling(() =>
-  client.updateAudience(audienceId, {
-    name: editName.value,
-    description: editDescription.value || null,
-  }),
+const saveBasicInfo = withActionErrorHandling(
+  () =>
+    client.updateAudience(audienceId, {
+      name: editName.value,
+      description: editDescription.value || null,
+    }),
+  'Audience saved.',
 );
 
 const addMember = withActionErrorHandling(async () => {
@@ -128,6 +136,7 @@ async function restoreAudience(): Promise<void> {
 }
 
 async function deleteAudience(): Promise<void> {
+  if (!window.confirm('Delete this audience for good? This cannot be undone.')) return;
   actionError.value = null;
   try {
     await client.deleteAudience(audienceId);
@@ -203,6 +212,7 @@ const breadcrumbs = computed(() => {
       </LayoutPageHeader>
 
       <UiAlertBanner v-if="actionError">{{ actionError }}</UiAlertBanner>
+      <UiAlertBanner v-if="successMessage" tone="success">{{ successMessage }}</UiAlertBanner>
       <UiAlertBanner v-if="!canEdit" tone="info">You can view this audience but your role can’t change it.</UiAlertBanner>
 
       <section aria-labelledby="audience-info-heading">

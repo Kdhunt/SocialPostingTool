@@ -131,6 +131,42 @@ describe.skipIf(!databaseAvailable)('UsersAdminService — live PostgreSQL integ
     expect(listed.some((role) => role.name === 'WardAdmin')).toBe(true);
   });
 
+  it('keeps the last administrator an administrator, and lets one go once there is another', async () => {
+    const context = { actorUserId, ipAddress: null, userAgent: null };
+    const wardAdmin = await prisma.client.role.findUniqueOrThrow({ where: { name: 'WardAdmin' } });
+    await users.assignRoles(actorUserId, [wardAdmin.id]);
+    await expect(usersAdmin.assignRoles(wardId, actorUserId, [viewerRoleId], context)).rejects.toThrow(
+      /only administrator/,
+    );
+    await usersAdmin.create(
+      wardId,
+      {
+        username: `second.${randomUUID()}`,
+        email: `second.${randomUUID()}@example.test`,
+        displayName: 'Second Administrator',
+        password: 'Fictional-Password-42',
+        roleIds: [wardAdmin.id],
+      },
+      context,
+    );
+    const changed = await usersAdmin.assignRoles(wardId, actorUserId, [viewerRoleId], context);
+    expect(changed.roleNames).toEqual(['Viewer']);
+  });
+
+  it('refuses a username that differs from an existing one only by capitals', async () => {
+    const context = { actorUserId, ipAddress: null, userAgent: null };
+    const person = (username: string): Parameters<typeof usersAdmin.create>[1] => ({
+      username,
+      email: `${randomUUID()}@example.test`,
+      displayName: 'Fictional Person',
+      password: 'Fictional-Password-42',
+      roleIds: [viewerRoleId],
+    });
+    await usersAdmin.create(wardId, person('jane_doe'), context);
+    await expect(usersAdmin.create(wardId, person('Jane_Doe'), context)).rejects.toThrow(/already exists/);
+    await expect(usersAdmin.create(wardId, person('janeXdoe'), context)).resolves.toMatchObject({ username: 'janeXdoe' });
+  });
+
   it('rejects assigning PlatformAdmin through ward user management', async () => {
     const platformAdmin = await prisma.client.role.findUniqueOrThrow({ where: { name: 'PlatformAdmin' } });
     await expect(

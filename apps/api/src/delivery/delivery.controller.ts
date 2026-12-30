@@ -37,6 +37,17 @@ export class DeliveryController {
   }
 
   @RequirePermission('campaigns.send')
+  @Post(':batchId/retry-failed')
+  async retryFailed(
+    @Param('campaignId') campaignId: string,
+    @Param('batchId') batchId: string,
+    @CurrentUser() user: AuthContext['user'],
+    @Req() req: Request,
+  ): Promise<DeliveryBatchDetailDto> {
+    return this.delivery.retryFailed(user.wardId, campaignId, batchId, buildContext(user, req));
+  }
+
+  @RequirePermission('campaigns.send')
   @Post()
   async start(
     @Param('campaignId') campaignId: string,

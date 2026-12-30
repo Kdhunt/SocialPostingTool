@@ -115,24 +115,14 @@ Browser-side code is not measured.
 
 ## Known issues the suite documents
 
-**Security tests that fail on purpose (red) until fixed:**
-
-1. `PermissionsGuard` reads `@RequirePermission` only from the route method, so the **class-level** checks on `platform/wards`, `admin/units` and `audit` never run. Any signed-in user can list every tenant's admins and **reset another unit admin's password**. Fix: `reflector.getAllAndOverride(KEY, [context.getHandler(), context.getClass()])`. Affected tests: `permissions.spec.ts` (matrix) and `units.spec.ts` (stake and ward scoping).
-2. `POST /auth/users/:id/disable` and `/enable` don't check the target user's ward, so one ward's admin can disable another ward's accounts (`permissions.spec.ts`, tenant isolation).
-
-**Other bugs, marked `test.fail` with a reason.** Each test turns red once the bug is fixed, as a reminder to remove the marker:
+**Bugs, marked `test.fail` with a reason.** Each test turns red once the bug is fixed, as a reminder to remove the marker:
 
 - Possible bug, needs a product decision: destinations are pooled per campaign, so a member of an SMS-only audience is also queued for email.
 - Two-factor codes can be reused within their 90-second window (RFC 6238 §5.2).
-- Audit "Action contains" is an exact match.
-- Facebook Page ids aren't validated as numbers.
-- "Delete permanently" on an audience doesn't ask for confirmation.
-- History timestamps are raw UTC, not the ward time zone (AGENTS.md convention).
-- Cancelling a scheduled campaign leaves its schedule row active. Cosmetic: the worker still skips it.
 
 Fixed and now covered by ordinary tests: the Include inactive/archived filters, role-aware navigation with a plain-language "no access" message, removed contact methods, workflow tabs, and "Reopen as draft" keeping its setup (`session-and-roles.spec.ts` covers the session and role behaviour).
 
-Notes, not marked as bugs: public bulletins are cached for up to about 6 minutes, so "Unpublish" isn't instant for readers; a submitter can approve their own campaign; whitespace-only names are accepted.
+Notes, not marked as bugs: public bulletins are cached for up to about 6 minutes, so "Unpublish" isn't instant for readers; a submitter can approve their own campaign.
 
 ## The live smoke suite
 

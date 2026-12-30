@@ -480,10 +480,6 @@ test.describe('Facebook Page', () => {
   });
 
   test('a Page id that is not a number is refused', async ({ api }) => {
-    test.fail(
-      true,
-      'Validation gap: any text is accepted as a Facebook Page id (Page ids are numeric), creating an unusable destination.',
-    );
     const response = await (
       await api('wardAdmin')
     ).post('/facebook-page/connect', {
@@ -531,10 +527,6 @@ test.describe('Audit log', () => {
   });
 
   test('“Action contains” finds partial action names', async ({ page }) => {
-    test.fail(
-      true,
-      'BUG: the filter is labelled "Action contains" but the API matches the action name exactly (where.action = query.action).',
-    );
     await open(page, '/admin/audit');
     await expect(page.getByRole('table')).toBeVisible();
     await fill(page, '#audit-action', 'campaign');

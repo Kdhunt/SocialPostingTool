@@ -29,7 +29,7 @@ const selectedLabel = ref<string | null>(null);
 const filteredHouseholds = computed(() => {
   const term = filter.value.trim().toLowerCase();
   if (!term) return households.value.slice(0, 12);
-  return households.value.filter((household) => household.name.toLowerCase().includes(term)).slice(0, 12);
+  return households.value.filter((household) => optionLabel(household).toLowerCase().includes(term)).slice(0, 12);
 });
 
 onMounted(async () => {
@@ -44,8 +44,13 @@ onMounted(async () => {
   }
 });
 
+/** Two families can share a surname, so the address is part of the choice. */
+function optionLabel(household: HouseholdSummary): string {
+  return household.addressLine1 ? `${household.name}, ${household.addressLine1}` : household.name;
+}
+
 function chooseHousehold(household: HouseholdSummary): void {
-  selectedLabel.value = household.name;
+  selectedLabel.value = optionLabel(household);
   filter.value = household.name;
   emit('select', household.id, household.name);
 }
@@ -79,7 +84,11 @@ function clearSelection(): void {
     <ul v-else-if="filteredHouseholds.length > 0" class="picker__results" role="listbox" :aria-label="label">
       <li v-for="household in filteredHouseholds" :key="household.id">
         <button type="button" class="picker__option" role="option" :disabled="disabled" @click="chooseHousehold(household)">
-          {{ household.name }}
+          <span class="picker__name">{{ household.name }}</span>
+          <span class="picker__meta">
+            {{ household.addressLine1 || 'No address' }}, {{ household.memberCount }}
+            {{ household.memberCount === 1 ? 'member' : 'members' }}
+          </span>
         </button>
       </li>
     </ul>

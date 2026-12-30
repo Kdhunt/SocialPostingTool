@@ -165,7 +165,7 @@ export class AuthController {
     // (stops an attacker from buying fresh attempts by cycling usernames or
     // codes while guessing a unit's sign-in code). Neither keys on the code.
     const tenantKey = dto.unitCode === undefined ? 'platform' : 'unit';
-    const rateLimitKey = `${req.ip}:${tenantKey}:${dto.username}`;
+    const rateLimitKey = `${req.ip}:${tenantKey}:${dto.username.trim().toLowerCase()}`;
     const ipRateLimitKey = `${req.ip}:login`;
     if (
       !this.rateLimiter.consume(rateLimitKey) ||

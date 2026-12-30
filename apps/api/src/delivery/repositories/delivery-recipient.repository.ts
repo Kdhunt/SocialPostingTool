@@ -40,6 +40,29 @@ export class DeliveryRecipientRepository {
     });
   }
 
+  /** Makes the failed rows of a batch sendable again, where the person may still be contacted. Returns their ids. */
+  async reopenFailed(deliveryBatchId: string): Promise<string[]> {
+    const failed = await this.prisma.client.deliveryRecipient.findMany({
+      where: {
+        deliveryBatchId,
+        status: 'DeadLettered',
+        OR: [
+          { personId: null, destination: { archivedAt: null } },
+          {
+            person: { archivedAt: null },
+            contactMethod: { archivedAt: null, consent: { status: 'Granted' } },
+          },
+        ],
+      },
+      select: { id: true },
+    });
+    const reopened: string[] = [];
+    for (const { id } of failed) {
+      if (await this.transitionStatus(id, ['DeadLettered'], 'Pending')) reopened.push(id);
+    }
+    return reopened;
+  }
+
   async transitionStatus(
     id: string,
     fromStatuses: DeliveryRecipientStatus[],

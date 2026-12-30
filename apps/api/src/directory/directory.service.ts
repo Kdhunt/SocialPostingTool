@@ -9,6 +9,7 @@ import {
   normalizePhone,
   SelfRelationshipError,
   type RelationshipType,
+  personDisplayName,
 } from '@ward-comms/domain';
 import type {
   CreateContactMethodRequest,
@@ -36,6 +37,12 @@ export interface DirectoryActionContext {
   actorUserId: string;
   ipAddress: string | null;
   userAgent: string | null;
+  /**
+   * Whether the person making the change holds `minors.contact.read`. Answers
+   * to a change follow the same rule as reading the record, so saving never
+   * reveals what opening it hides.
+   */
+  canReadMinorContact: boolean;
 }
 
 export const MINORS_CONTACT_READ_PERMISSION = 'minors.contact.read';
@@ -64,10 +71,10 @@ export class DirectoryService {
 
   async searchPeople(
     wardId: string,
-    options: { query?: string; includeInactive?: boolean; householdId?: string; limit?: number },
-  ): Promise<PersonSummaryDto[]> {
-    const results = await this.people.search(wardId, options);
-    return results.map((person) => this.toPersonSummary(person));
+    options: { query?: string; includeInactive?: boolean; householdId?: string; limit?: number; offset?: number },
+  ): Promise<{ people: PersonSummaryDto[]; total: number }> {
+    const { people, total } = await this.people.search(wardId, options);
+    return { people: people.map((person) => this.toPersonSummary(person)), total };
   }
 
   async getPerson(
@@ -106,7 +113,7 @@ export class DirectoryService {
       userAgent: context.userAgent,
     });
 
-    return this.getPerson(wardId, person.id, true);
+    return this.getPerson(wardId, person.id, context.canReadMinorContact);
   }
 
   async updatePerson(
@@ -115,14 +122,23 @@ export class DirectoryService {
     input: UpdatePersonRequest,
     context: DirectoryActionContext,
   ): Promise<PersonDetailDto> {
-    await this.assertPersonInWard(wardId, personId);
+    const person = await this.assertPersonInWard(wardId, personId);
+    const dateOfBirthHidden = !canViewRestrictedMinorFields({
+      dateOfBirth: person.dateOfBirth,
+      viewerHasMinorContactPermission: context.canReadMinorContact,
+    });
+    // Someone who cannot see the date of birth sends it back empty; that must not erase it.
+    const dateOfBirth = dateOfBirthHidden && !input.dateOfBirth ? undefined : input.dateOfBirth;
+    if (dateOfBirthHidden && person.dateOfBirth && dateOfBirth) {
+      throw new ForbiddenException('Your role can’t change a date of birth it can’t see. Ask your unit administrator.');
+    }
 
     await this.people.update(personId, {
       firstName: input.firstName,
       lastName: input.lastName,
       preferredName: input.preferredName,
       gender: input.gender,
-      dateOfBirth: input.dateOfBirth === undefined ? undefined : input.dateOfBirth ? new Date(input.dateOfBirth) : null,
+      dateOfBirth: dateOfBirth === undefined ? undefined : dateOfBirth ? new Date(dateOfBirth) : null,
     });
 
     await this.audit.record({
@@ -135,7 +151,7 @@ export class DirectoryService {
       userAgent: context.userAgent,
     });
 
-    return this.getPerson(wardId, personId, true);
+    return this.getPerson(wardId, personId, context.canReadMinorContact);
   }
 
   async archivePerson(wardId: string, personId: string, context: DirectoryActionContext): Promise<void> {
@@ -196,7 +212,7 @@ export class DirectoryService {
       userAgent: context.userAgent,
     });
 
-    return this.getPerson(wardId, personId, true);
+    return this.getPerson(wardId, personId, context.canReadMinorContact);
   }
 
   async updateContactMethod(
@@ -227,7 +243,7 @@ export class DirectoryService {
       userAgent: context.userAgent,
     });
 
-    return this.getPerson(wardId, personId, true);
+    return this.getPerson(wardId, personId, context.canReadMinorContact);
   }
 
   async archiveContactMethod(
@@ -250,7 +266,7 @@ export class DirectoryService {
       userAgent: context.userAgent,
     });
 
-    return this.getPerson(wardId, personId, true);
+    return this.getPerson(wardId, personId, context.canReadMinorContact);
   }
 
   /**
@@ -286,7 +302,7 @@ export class DirectoryService {
       userAgent: context.userAgent,
     });
 
-    return this.getPerson(wardId, personId, true);
+    return this.getPerson(wardId, personId, context.canReadMinorContact);
   }
 
   // --- Relationships -----------------------------------------------------------
@@ -328,7 +344,7 @@ export class DirectoryService {
       userAgent: context.userAgent,
     });
 
-    return this.getPerson(wardId, personId, true);
+    return this.getPerson(wardId, personId, context.canReadMinorContact);
   }
 
   async archiveRelationship(
@@ -355,7 +371,7 @@ export class DirectoryService {
       userAgent: context.userAgent,
     });
 
-    return this.getPerson(wardId, personId, true);
+    return this.getPerson(wardId, personId, context.canReadMinorContact);
   }
 
   // --- Household membership -----------------------------------------------------
@@ -387,7 +403,7 @@ export class DirectoryService {
       userAgent: context.userAgent,
     });
 
-    return this.getPerson(wardId, personId, true);
+    return this.getPerson(wardId, personId, context.canReadMinorContact);
   }
 
   async endHouseholdMembership(
@@ -414,7 +430,7 @@ export class DirectoryService {
       userAgent: context.userAgent,
     });
 
-    return this.getPerson(wardId, personId, true);
+    return this.getPerson(wardId, personId, context.canReadMinorContact);
   }
 
   // --- Households ----------------------------------------------------------------
@@ -482,6 +498,22 @@ export class DirectoryService {
       wardId,
       actorUserId: context.actorUserId,
       action: 'directory.household.archived',
+      entityType: 'Household',
+      entityId: householdId,
+      ipAddress: context.ipAddress,
+      userAgent: context.userAgent,
+    });
+  }
+
+  /** Brings back a household that was marked inactive. */
+  async restoreHousehold(wardId: string, householdId: string, context: DirectoryActionContext): Promise<void> {
+    await this.assertHouseholdInWard(wardId, householdId);
+    await this.households.restore(householdId);
+
+    await this.audit.record({
+      wardId,
+      actorUserId: context.actorUserId,
+      action: 'directory.household.restored',
       entityType: 'Household',
       entityId: householdId,
       ipAddress: context.ipAddress,
@@ -588,8 +620,7 @@ export class DirectoryService {
         id: relationship.id,
         relatedPersonId: relationship.relatedPersonId,
         relatedPersonDisplayName:
-          relationship.relatedPerson.preferredName ??
-          `${relationship.relatedPerson.firstName} ${relationship.relatedPerson.lastName}`,
+          personDisplayName(relationship.relatedPerson),
         relationshipType: relationship.relationshipType,
         startedAt: relationship.startedAt.toISOString(),
         archivedAt: relationship.archivedAt?.toISOString() ?? null,
@@ -615,7 +646,7 @@ export class DirectoryService {
         .map((membership) => ({
           personId: membership.personId,
           displayName:
-            membership.person.preferredName ?? `${membership.person.firstName} ${membership.person.lastName}`,
+            personDisplayName(membership.person),
           householdRole: membership.householdRole,
           isMinor: isMinor(membership.person.dateOfBirth),
         })),

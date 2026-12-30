@@ -10,8 +10,13 @@ const totpCode = ref('');
 const errorMessage = ref<string | null>(null);
 const submitting = ref(false);
 
+/** Until the page's code runs, submitting would be a plain browser form post, so the button waits for it. */
+const ready = ref(false);
+onMounted(() => (ready.value = true));
+
 const needsTotp = computed(() => state.value.kind === 'totp_required');
 const route = useRoute();
+const notice = computed(() => signInNotice(route.query.notice));
 
 /** Where to go after signing in: a same-site path from ?redirect=, otherwise home. */
 function afterSignIn(): string {
@@ -79,9 +84,12 @@ async function onTotpSubmit(): Promise<void> {
     <form
       v-if="!needsTotp"
       class="login__form"
+      method="post"
       novalidate
       @submit.prevent="onLoginSubmit"
     >
+      <UiAlertBanner v-if="notice && !errorMessage" tone="success">{{ notice }}</UiAlertBanner>
+
       <UiFormField
         label="Unit code"
         input-id="unit-code"
@@ -124,7 +132,7 @@ async function onTotpSubmit(): Promise<void> {
 
       <UiAlertBanner v-if="errorMessage">{{ errorMessage }}</UiAlertBanner>
 
-      <UiAppButton type="submit" :disabled="submitting" class="login__submit">
+      <UiAppButton type="submit" :disabled="submitting || !ready" class="login__submit">
         {{ submitting ? 'Signing in…' : 'Sign in' }}
       </UiAppButton>
 

@@ -427,7 +427,9 @@ export function birthDateForAge(age: number, today: Date = new Date()): string {
 }
 
 export function personDisplayName(person: MockPerson): string {
-  return person.preferredName ?? `${person.firstName} ${person.lastName}`;
+  const { preferredName, firstName, lastName } = person;
+  if (!preferredName) return `${firstName} ${lastName}`;
+  return preferredName.endsWith(lastName) ? preferredName : `${preferredName} ${lastName}`;
 }
 
 export function unitByKey(key: string): MockUnit {

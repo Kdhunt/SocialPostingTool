@@ -133,7 +133,7 @@ Facebook Page: {"pageAccessToken":"...","pageId":"..."}</pre>
             <strong>{{ cred.channel }}</strong> — {{ cred.providerAccountReference }}
             <span v-if="cred.revokedAt" class="admin-page__tag">Revoked</span>
             <span v-else-if="cred.channel === 'Email'" class="admin-page__tag">Not used — email goes through the site’s account</span>
-            <span v-else-if="cred.expiresAt" class="admin-page__hint">Expires {{ cred.expiresAt }}</span>
+            <span v-else-if="cred.expiresAt" class="admin-page__hint">Expires {{ formatDateTime(cred.expiresAt) }}</span>
           </div>
           <button v-if="!cred.revokedAt" type="button" class="admin-page__danger" @click="revoke(cred.id)">
             Revoke

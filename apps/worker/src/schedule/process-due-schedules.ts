@@ -3,14 +3,9 @@ import type { PrismaClient } from '@ward-comms/database';
 import type { CommunicationChannel } from '@ward-comms/domain';
 import {
   computeBatchIdempotencyKey,
-  computeSkippedRecipientIdempotencyKey,
-  expandDeliveryRecipients,
   isValidCampaignStatusTransition,
-  resolveEffectiveImageAssetId,
-  resolveEffectiveText,
-  type AudienceMembershipSet,
-  type ExpansionContactMethod,
-  type ExpansionDestination,
+  planDeliveryRecipients,
+  type OverlapResolutionStrategy,
 } from '@ward-comms/domain';
 import type { Queue } from 'bullmq';
 import type { DeliveryJobData, DeliveryJobResult } from '@ward-comms/domain';
@@ -75,7 +70,7 @@ async function startScheduledCampaignDelivery(
     orderBy: { versionNumber: 'desc' },
     include: {
       channelVersions: { select: { channel: true, text: true } },
-      audiences: true,
+      audiences: { orderBy: { createdAt: 'asc' } },
       destinations: {
         select: {
           destinationId: true,
@@ -173,6 +168,8 @@ async function expandAndPersistRecipients(
   version: {
     baseMessage: string | null;
     baseImageAssetId: string | null;
+    overlapResolutionStrategy: OverlapResolutionStrategy;
+    preferSpecificAudienceGroupId: string | null;
     channelVersions: { channel: string; text: string }[];
     audiences: {
       audienceGroupId: string;
@@ -185,115 +182,49 @@ async function expandAndPersistRecipients(
     }[];
   },
 ): Promise<void> {
-  const membershipSets: AudienceMembershipSet[] = await Promise.all(
+  const audiences = await Promise.all(
     version.audiences.map(async (audience) => ({
       audienceGroupId: audience.audienceGroupId,
+      overrideText: audience.overrideText,
+      overrideImageAssetId: audience.overrideImageAssetId,
       personIds: (
         await prisma.audienceGroupMember.findMany({
-          where: { audienceGroupId: audience.audienceGroupId },
+          where: { audienceGroupId: audience.audienceGroupId, person: { archivedAt: null } },
           select: { personId: true },
+          orderBy: { createdAt: 'asc' },
         })
       ).map((member) => member.personId),
     })),
   );
 
-  const allPersonIds = [...new Set(membershipSets.flatMap((set) => set.personIds))];
   const contactMethodRows = await prisma.contactMethod.findMany({
-    where: { personId: { in: allPersonIds }, archivedAt: null },
+    where: { personId: { in: [...new Set(audiences.flatMap((audience) => audience.personIds))] }, archivedAt: null },
     include: { consent: true },
+    orderBy: { createdAt: 'asc' },
   });
 
-  const expansionContactMethods: ExpansionContactMethod[] = contactMethodRows.map((method) => ({
-    contactMethodId: method.id,
-    personId: method.personId,
-    type: method.type,
-    consentStatus: method.consent?.status ?? 'Unknown',
-    archivedAt: method.archivedAt,
-  }));
-
-  const expansionDestinations: ExpansionDestination[] = version.destinations
-    .filter((link) => link.destination.archivedAt === null)
-    .map((link) => ({
-      destinationId: link.destinationId,
-      channel: link.destination.channel as CommunicationChannel,
-    }));
-
-  const { recipients: expanded, skipped } = expandDeliveryRecipients({
-    audienceMemberships: membershipSets,
-    destinations: expansionDestinations,
-    contactMethods: expansionContactMethods,
-  });
-
-  const audienceById = new Map(version.audiences.map((a) => [a.audienceGroupId, a]));
-  const channelTextByChannel = new Map(version.channelVersions.map((c) => [c.channel, c.text]));
-
-  const rows = [
-    ...expanded.map((recipient) => {
-      if (recipient.kind === 'person') {
-        const primaryAudienceGroupId = recipient.sourceAudienceGroupIds[0] ?? null;
-        const override = primaryAudienceGroupId ? audienceById.get(primaryAudienceGroupId) : undefined;
-        return {
-          id: randomUUID(),
-          deliveryBatchId,
-          personId: recipient.personId,
-          channel: recipient.channel,
-          destinationId: recipient.destinationId,
-          contactMethodId: recipient.contactMethodId,
-          sourceAudienceGroupId: primaryAudienceGroupId,
-          idempotencyKey: recipient.idempotencyKey,
-          status: 'Pending' as const,
-          skipReason: null,
-          resolvedText: resolveEffectiveText({
-            baseMessage: version.baseMessage,
-            channelText: channelTextByChannel.get(recipient.channel) ?? null,
-            audienceOverrideText: override?.overrideText ?? null,
-          }),
-          resolvedImageAssetId: resolveEffectiveImageAssetId({
-            baseImageAssetId: version.baseImageAssetId,
-            audienceOverrideImageAssetId: override?.overrideImageAssetId ?? null,
-          }),
-        };
-      }
-      return {
-        id: randomUUID(),
-        deliveryBatchId,
-        personId: null,
-        channel: 'FacebookPage' as const,
-        destinationId: recipient.destinationId,
-        contactMethodId: null,
-        sourceAudienceGroupId: null,
-        idempotencyKey: recipient.idempotencyKey,
-        status: 'Pending' as const,
-        skipReason: null,
-        resolvedText: resolveEffectiveText({
-          baseMessage: version.baseMessage,
-          channelText: channelTextByChannel.get('FacebookPage') ?? null,
-          audienceOverrideText: null,
-        }),
-        resolvedImageAssetId: resolveEffectiveImageAssetId({
-          baseImageAssetId: version.baseImageAssetId,
-          audienceOverrideImageAssetId: null,
-        }),
-      };
-    }),
-    ...skipped.map((skip) => ({
-      id: randomUUID(),
-      deliveryBatchId,
-      personId: skip.personId,
-      channel: skip.channel,
-      destinationId: null,
-      contactMethodId: null,
-      sourceAudienceGroupId: skip.sourceAudienceGroupIds[0] ?? null,
-      idempotencyKey: computeSkippedRecipientIdempotencyKey({
-        channel: skip.channel,
-        personId: skip.personId,
-      }),
-      status: 'Skipped' as const,
-      skipReason: skip.reason,
-      resolvedText: null,
-      resolvedImageAssetId: null,
+  const rows = planDeliveryRecipients({
+    baseMessage: version.baseMessage,
+    baseImageAssetId: version.baseImageAssetId,
+    overlapResolutionStrategy: version.overlapResolutionStrategy,
+    preferSpecificAudienceGroupId: version.preferSpecificAudienceGroupId,
+    audiences,
+    channelTexts: version.channelVersions,
+    destinations: version.destinations
+      .filter((link) => link.destination.archivedAt === null)
+      .map((link) => ({
+        destinationId: link.destinationId,
+        channel: link.destination.channel as CommunicationChannel,
+      })),
+    contactMethods: contactMethodRows.map((method) => ({
+      contactMethodId: method.id,
+      personId: method.personId,
+      type: method.type,
+      value: method.value,
+      consentStatus: method.consent?.status ?? 'Unknown',
+      archivedAt: method.archivedAt,
     })),
-  ];
+  }).map((recipient) => ({ id: randomUUID(), deliveryBatchId, ...recipient }));
 
   if (rows.length > 0) {
     await prisma.deliveryRecipient.createMany({ data: rows });

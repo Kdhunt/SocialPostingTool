@@ -159,6 +159,26 @@ describe.skipIf(!databaseAvailable)('AuthService — live PostgreSQL integration
     expect(verifyOutcome.sessionToken).toBeTruthy();
   });
 
+  it('signs in when a phone capitalizes the username or adds a space', async () => {
+    const user = await prisma.client.applicationUser.findUniqueOrThrow({ where: { id: userId } });
+    const typed = ` ${user.username[0]?.toUpperCase()}${user.username.slice(1)} `;
+    expect((await wardLogin(typed, password, context('device-phone'))).status).toBe('ok');
+  });
+
+  it('does not treat an underscore or percent sign in a username as a wildcard', async () => {
+    await prisma.client.applicationUser.update({ where: { id: userId }, data: { username: 'jane.doe' } });
+    await expect(wardLogin('jane_doe', password, context('device-wild'))).rejects.toThrow(InvalidCredentialsError);
+    await expect(wardLogin('%', password, context('device-wild'))).rejects.toThrow(InvalidCredentialsError);
+  });
+
+  it('refuses to disable a unit’s only administrator', async () => {
+    const wardAdmin = await prisma.client.role.findUniqueOrThrow({ where: { name: 'WardAdmin' } });
+    await users.assignRoles(userId, [wardAdmin.id]);
+    await expect(
+      authService.disableAccount(userId, { userId, wardId }, context('device-admin')),
+    ).rejects.toThrow(/only administrator/);
+  });
+
   it('requires TOTP after the password when two-factor authentication is enabled', async () => {
     const user = await prisma.client.applicationUser.findUniqueOrThrow({ where: { id: userId } });
     const deviceId = `device-${randomUUID()}`;

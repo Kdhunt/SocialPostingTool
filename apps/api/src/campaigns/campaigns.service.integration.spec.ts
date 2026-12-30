@@ -433,6 +433,163 @@ describe.skipIf(!databaseAvailable)('CampaignsService — live PostgreSQL integr
     );
   });
 
+  async function addEmail(personId: string, value: string): Promise<void> {
+    await prisma.client.contactMethod.create({
+      data: { personId, type: 'Email', value, normalizedValue: value, consent: { create: { status: 'Granted' } } },
+    });
+  }
+
+  async function approved(name: string, audienceGroupIds: string[], baseMessage = 'Base message'): Promise<string> {
+    const created = await service.create(wardId, { name, baseMessage }, ctx());
+    for (const audienceGroupId of audienceGroupIds) {
+      await service.addAudience(wardId, created.id, { audienceGroupId, overrideText: `For ${audienceGroupId}` }, ctx());
+    }
+    return created.id;
+  }
+
+  async function approveAndSend(campaignId: string): Promise<{ personId: string | null; status: string; resolvedText: string | null; skipReason: string | null }[]> {
+    await service.submitForApproval(wardId, campaignId, ctx());
+    await service.decideApproval(wardId, campaignId, 'Approved', undefined, ctx());
+    await service.sendNow(wardId, campaignId, ctx());
+    return prisma.client.deliveryRecipient.findMany({ where: { deliveryBatch: { campaignId } } });
+  }
+
+  it('sends someone in two audiences the version the overlap strategy promises', async () => {
+    await setupWard();
+    const ada = await createFictionalPerson('Ada');
+    await addEmail(ada, 'ada@example.test');
+    const everyone = await createAudienceWithMembersAndDestination('Everyone', [ada]);
+    const choir = await createAudienceWithMembersAndDestination('Choir', [ada]);
+    const id = await approved('Overlap', [everyone.audienceGroupId, choir.audienceGroupId]);
+    await service.updateVersionContent(
+      wardId,
+      id,
+      { overlapResolutionStrategy: 'PreferSpecificAudience', preferSpecificAudienceGroupId: choir.audienceGroupId },
+      ctx(),
+    );
+    const rows = await approveAndSend(id);
+    expect(rows.map((row) => row.resolvedText)).toEqual([`For ${choir.audienceGroupId}`]);
+  });
+
+  it('never sends to people marked inactive, and leaves them out of the preview', async () => {
+    await setupWard();
+    const here = await createFictionalPerson('Here');
+    const moved = await createFictionalPerson('Moved');
+    await addEmail(here, 'here@example.test');
+    await addEmail(moved, 'moved@example.test');
+    const { audienceGroupId } = await createAudienceWithMembersAndDestination('Everyone', [here, moved]);
+    await prisma.client.person.update({ where: { id: moved }, data: { archivedAt: new Date() } });
+    const id = await approved('After the move', [audienceGroupId]);
+    expect((await service.preview(wardId, id)).totalUniqueRecipients).toBe(1);
+    expect((await approveAndSend(id)).map((row) => row.personId)).toEqual([here]);
+  });
+
+  it('sends one copy to an email address a couple shares', async () => {
+    await setupWard();
+    const olive = await createFictionalPerson('Olive');
+    const otto = await createFictionalPerson('Otto');
+    await addEmail(olive, 'couple@example.test');
+    await addEmail(otto, 'couple@example.test');
+    const { audienceGroupId } = await createAudienceWithMembersAndDestination('Everyone', [olive, otto]);
+    const rows = await approveAndSend(await approved('Couple', [audienceGroupId]));
+    expect(rows.map((row) => row.skipReason).sort()).toEqual(['shared_contact', null].sort());
+    expect(rows.filter((row) => row.status === 'Sent')).toHaveLength(1);
+  });
+
+  it('tries only the undelivered again, and leaves out anyone who may no longer be contacted', async () => {
+    await setupWard();
+    const [fine, corrected, withdrew] = await Promise.all(['Fine', 'Corrected', 'Withdrew'].map(createFictionalPerson));
+    await addEmail(fine as string, 'fine@example.test');
+    await addEmail(corrected as string, 'simulate-permanent-failure-1@example.test');
+    await addEmail(withdrew as string, 'simulate-permanent-failure-2@example.test');
+    const { audienceGroupId } = await createAudienceWithMembersAndDestination('Everyone', [
+      fine as string,
+      corrected as string,
+      withdrew as string,
+    ]);
+    const id = await approved('Second try', [audienceGroupId]);
+    await approveAndSend(id);
+    const batchId = (await delivery.listForCampaign(wardId, id))[0]?.id ?? '';
+    const statuses = async (): Promise<Record<string, string>> =>
+      Object.fromEntries(
+        (await delivery.getBatch(wardId, id, batchId)).recipients.map((r) => [r.displayName.split(' ')[0], r.status]),
+      );
+    expect(await statuses()).toEqual({ Fine: 'Sent', Corrected: 'DeadLettered', Withdrew: 'DeadLettered' });
+
+    await prisma.client.contactMethod.updateMany({
+      where: { personId: corrected },
+      data: { value: 'corrected@example.test' },
+    });
+    await prisma.client.contactConsent.updateMany({
+      where: { contactMethod: { personId: withdrew } },
+      data: { status: 'Denied' },
+    });
+    const after = await delivery.retryFailed(wardId, id, batchId, ctx());
+
+    expect(await statuses()).toEqual({ Fine: 'Sent', Corrected: 'Sent', Withdrew: 'DeadLettered' });
+    expect(after).toMatchObject({ status: 'PartialFailure', sentCount: 2, deadLetteredCount: 1 });
+    expect(after.recipients.map((r) => [r.displayName.split(' ')[0], r.attemptCount]).sort()).toEqual([
+      ['Corrected', 2],
+      ['Fine', 1],
+      ['Withdrew', 1],
+    ]);
+    await expect(delivery.retryFailed(wardId, id, batchId, ctx())).rejects.toThrow(/nobody left/);
+    await expect(delivery.retryFailed(randomUUID(), id, batchId, ctx())).rejects.toThrow(/not found/i);
+  });
+
+  it('moves a scheduled campaign to Sent when it is sent early', async () => {
+    await setupWard();
+    const ada = await createFictionalPerson('Ada');
+    await addEmail(ada, 'ada@example.test');
+    const { audienceGroupId } = await createAudienceWithMembersAndDestination('Everyone', [ada]);
+    const id = await approved('Early', [audienceGroupId]);
+    await service.submitForApproval(wardId, id, ctx());
+    await service.decideApproval(wardId, id, 'Approved', undefined, ctx());
+    await service.schedule(wardId, id, new Date(Date.now() + 3_600_000), ctx());
+    expect((await service.sendNow(wardId, id, ctx())).status).toBe('Sent');
+  });
+
+  it('moves a scheduled campaign to another time, keeping the old time in its history', async () => {
+    await setupWard();
+    const { audienceGroupId } = await createAudienceWithMembersAndDestination('Everyone', []);
+    const id = await approved('Moved', [audienceGroupId]);
+    await service.submitForApproval(wardId, id, ctx());
+    await service.decideApproval(wardId, id, 'Approved', undefined, ctx());
+    const first = new Date(Date.now() + 3_600_000);
+    const second = new Date(Date.now() + 7_200_000);
+    await service.schedule(wardId, id, first, ctx());
+    const moved = await service.schedule(wardId, id, second, ctx());
+
+    expect(moved.status).toBe('Scheduled');
+    expect(moved.schedules.filter((schedule) => schedule.cancelledAt === null).map((s) => s.scheduledFor)).toEqual([
+      second.toISOString(),
+    ]);
+    expect(moved.schedules).toHaveLength(2);
+    await expect(service.schedule(wardId, id, new Date(Date.now() - 1000), ctx())).rejects.toThrow(/in the future/);
+  });
+
+  it('marks the schedule cancelled when a scheduled campaign is cancelled', async () => {
+    await setupWard();
+    const { audienceGroupId } = await createAudienceWithMembersAndDestination('Everyone', []);
+    const id = await approved('Called off', [audienceGroupId]);
+    await service.submitForApproval(wardId, id, ctx());
+    await service.decideApproval(wardId, id, 'Approved', undefined, ctx());
+    await service.schedule(wardId, id, new Date(Date.now() + 3_600_000), ctx());
+    const cancelled = await service.cancel(wardId, id, ctx());
+    expect(cancelled.schedules.map((schedule) => schedule.cancelledAt)).toEqual([expect.any(String)]);
+  });
+
+  it('rejects a text message over the SMS limit until a shorter SMS version is added', async () => {
+    await setupWard();
+    const { audienceGroupId } = await createAudienceWithMembersAndDestination('Texts', [], 'Sms');
+    const created = await service.create(wardId, { name: 'Long text', baseMessage: 'x'.repeat(200) }, ctx());
+    await service.addAudience(wardId, created.id, { audienceGroupId }, ctx());
+    expect((await service.validateForSubmission(wardId, created.id)).errors[0]).toMatch(/200 characters/);
+    await expect(service.submitForApproval(wardId, created.id, ctx())).rejects.toThrow(/200 characters/);
+    await service.setChannelText(wardId, created.id, { channel: 'Sms', text: 'Short' }, ctx());
+    expect((await service.validateForSubmission(wardId, created.id)).valid).toBe(true);
+  });
+
   it('never lets an already-sent campaign be edited', async () => {
     await setupWard();
     const { audienceGroupId } = await createAudienceWithMembersAndDestination('Locked Audience', []);

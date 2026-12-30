@@ -45,7 +45,7 @@ describe.skipIf(!databaseAvailable)('DirectoryService — live PostgreSQL integr
   let actorUserId: string;
 
   function ctx(): DirectoryActionContext {
-    return { actorUserId, ipAddress: '203.0.113.20', userAgent: 'vitest' };
+    return { actorUserId, ipAddress: '203.0.113.20', userAgent: 'vitest', canReadMinorContact: true };
   }
 
   beforeAll(async () => {
@@ -284,11 +284,79 @@ describe.skipIf(!databaseAvailable)('DirectoryService — live PostgreSQL integr
     const archived = await directory.createPerson(wardId, { firstName: 'Archived', lastName: 'Person' }, ctx());
     await directory.archivePerson(wardId, archived.id, ctx());
 
-    const results = await directory.searchPeople(wardId, { query: 'Person' });
+    const { people: results } = await directory.searchPeople(wardId, { query: 'Person' });
     expect(results.some((p) => p.firstName === 'Findable')).toBe(true);
     expect(results.some((p) => p.firstName === 'Archived')).toBe(false);
 
-    const withInactive = await directory.searchPeople(wardId, { query: 'Person', includeInactive: true });
+    const { people: withInactive } = await directory.searchPeople(wardId, { query: 'Person', includeInactive: true });
     expect(withInactive.some((p) => p.firstName === 'Archived')).toBe(true);
+  });
+
+  it('neither reveals nor erases a minor’s hidden details when someone without that permission saves the record', async () => {
+    await setupWard();
+    const minor = await directory.createPerson(
+      wardId,
+      { firstName: 'Fictional', lastName: 'Minor', dateOfBirth: '2015-01-01' },
+      ctx(),
+    );
+    await directory.addContactMethod(wardId, minor.id, { type: 'Email', value: 'minor@example.test' }, ctx());
+    const contributor = { ...ctx(), canReadMinorContact: false };
+
+    // The page they see has no date of birth, so it comes back empty.
+    const saved = await directory.updatePerson(
+      wardId,
+      minor.id,
+      { firstName: 'Corrected', lastName: 'Minor', dateOfBirth: null },
+      contributor,
+    );
+    expect(saved).toMatchObject({ firstName: 'Corrected', restricted: true, dateOfBirth: null, contactMethods: [] });
+    expect((await directory.getPerson(wardId, minor.id, true)).dateOfBirth).toBe('2015-01-01');
+
+    const added = await directory.addContactMethod(wardId, minor.id, { type: 'Phone', value: '(801) 555-0123' }, contributor);
+    expect(added).toMatchObject({ restricted: true, contactMethods: [] });
+    await expect(
+      directory.updatePerson(wardId, minor.id, { dateOfBirth: '1990-01-01' }, contributor),
+    ).rejects.toThrow(/can’t change a date of birth/);
+  });
+
+  it('finds someone by their full name, in either order', async () => {
+    await setupWard();
+    await directory.createPerson(wardId, { firstName: 'Ada', lastName: 'Bramblewick' }, ctx());
+    await directory.createPerson(wardId, { firstName: 'Ada', lastName: 'Copperpot' }, ctx());
+    for (const query of ['Ada Bramblewick', 'bramblewick  ada']) {
+      const { people } = await directory.searchPeople(wardId, { query });
+      expect(people.map((person) => person.lastName)).toEqual(['Bramblewick']);
+    }
+  });
+
+  it('pages through more people than fit on one page and says how many there are', async () => {
+    await setupWard();
+    for (const firstName of ['Ann', 'Bea', 'Cid']) {
+      await directory.createPerson(wardId, { firstName, lastName: 'Paged' }, ctx());
+    }
+    const first = await directory.searchPeople(wardId, { limit: 2 });
+    const second = await directory.searchPeople(wardId, { limit: 2, offset: 2 });
+    expect([first.total, second.total]).toEqual([3, 3]);
+    expect([...first.people, ...second.people].map((person) => person.firstName)).toEqual(['Ann', 'Bea', 'Cid']);
+  });
+
+  it('clears an address when it is saved empty, and keeps fields that are left out', async () => {
+    await setupWard();
+    const household = await directory.createHousehold(
+      wardId,
+      { name: 'Fictional Household', addressLine1: '9 E Fictional Court', city: 'Pretendville' },
+      ctx(),
+    );
+    const updated = await directory.updateHousehold(wardId, household.id, { addressLine1: null }, ctx());
+    expect([updated.addressLine1, updated.city]).toEqual([null, 'Pretendville']);
+  });
+
+  it('brings back a household that was marked inactive, but not one in another ward', async () => {
+    await setupWard();
+    const household = await directory.createHousehold(wardId, { name: 'Fictional Household' }, ctx());
+    await directory.archiveHousehold(wardId, household.id, ctx());
+    await expect(directory.restoreHousehold('another-ward', household.id, ctx())).rejects.toThrow(/not found/);
+    await directory.restoreHousehold(wardId, household.id, ctx());
+    expect((await directory.getHousehold(wardId, household.id)).isActive).toBe(true);
   });
 });

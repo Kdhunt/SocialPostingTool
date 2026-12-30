@@ -1,5 +1,13 @@
 import { Inject, Injectable } from '@nestjs/common';
-import type { ConsentStatus, ContactMethod, HouseholdRole, Person, PersonRelationship } from '@prisma/client';
+import type {
+  ConsentStatus,
+  ContactMethod,
+  HouseholdRole,
+  Person,
+  PersonRelationship,
+  Prisma,
+} from '@prisma/client';
+import { personDisplayName } from '@ward-comms/domain';
 import { PrismaService } from '../../prisma/prisma.service.js';
 
 export interface PersonSearchOptions {
@@ -7,6 +15,7 @@ export interface PersonSearchOptions {
   includeInactive?: boolean;
   householdId?: string;
   limit?: number;
+  offset?: number;
 }
 
 export type PersonWithHouseholds = Person & {
@@ -14,9 +23,25 @@ export type PersonWithHouseholds = Person & {
 };
 
 export type PersonDetail = Person & {
-  contactMethods: (ContactMethod & { consent: { status: ConsentStatus; source: string | null; grantedAt: Date | null; revokedAt: Date | null } | null })[];
-  householdMemberships: { id: string; householdId: string; household: { name: string }; householdRole: HouseholdRole; startedAt: Date; endedAt: Date | null }[];
-  relationshipsFrom: (PersonRelationship & { relatedPerson: { firstName: string; lastName: string; preferredName: string | null } })[];
+  contactMethods: (ContactMethod & {
+    consent: {
+      status: ConsentStatus;
+      source: string | null;
+      grantedAt: Date | null;
+      revokedAt: Date | null;
+    } | null;
+  })[];
+  householdMemberships: {
+    id: string;
+    householdId: string;
+    household: { name: string };
+    householdRole: HouseholdRole;
+    startedAt: Date;
+    endedAt: Date | null;
+  }[];
+  relationshipsFrom: (PersonRelationship & {
+    relatedPerson: { firstName: string; lastName: string; preferredName: string | null };
+  })[];
 };
 
 export interface CreatePersonInput {
@@ -46,35 +71,43 @@ export interface UpdatePersonInput {
 export class PersonRepository {
   constructor(@Inject(PrismaService) private readonly prisma: PrismaService) {}
 
-  async search(wardId: string, options: PersonSearchOptions): Promise<PersonWithHouseholds[]> {
-    const trimmedQuery = options.query?.trim();
-
-    return this.prisma.client.person.findMany({
-      where: {
-        wardId,
-        archivedAt: options.includeInactive ? undefined : null,
-        ...(trimmedQuery
-          ? {
-              OR: [
-                { firstName: { contains: trimmedQuery, mode: 'insensitive' } },
-                { lastName: { contains: trimmedQuery, mode: 'insensitive' } },
-                { preferredName: { contains: trimmedQuery, mode: 'insensitive' } },
-              ],
-            }
-          : {}),
-        ...(options.householdId
-          ? { householdMemberships: { some: { householdId: options.householdId, endedAt: null } } }
-          : {}),
-      },
-      include: {
-        householdMemberships: {
-          where: { endedAt: null },
-          include: { household: { select: { name: true } } },
+  /** One page of matching people, and how many match in all. */
+  async search(
+    wardId: string,
+    options: PersonSearchOptions,
+  ): Promise<{ people: PersonWithHouseholds[]; total: number }> {
+    // Each word may match either name, so "Ada Bramblewick" finds her.
+    const words = options.query?.trim().split(/\s+/).filter(Boolean) ?? [];
+    const where: Prisma.PersonWhereInput = {
+      wardId,
+      archivedAt: options.includeInactive ? undefined : null,
+      AND: words.map((word) => ({
+        OR: [
+          { firstName: { contains: word, mode: 'insensitive' } },
+          { lastName: { contains: word, mode: 'insensitive' } },
+          { preferredName: { contains: word, mode: 'insensitive' } },
+        ],
+      })),
+      ...(options.householdId
+        ? { householdMemberships: { some: { householdId: options.householdId, endedAt: null } } }
+        : {}),
+    };
+    const [people, total] = await Promise.all([
+      this.prisma.client.person.findMany({
+        where,
+        include: {
+          householdMemberships: {
+            where: { endedAt: null },
+            include: { household: { select: { name: true } } },
+          },
         },
-      },
-      orderBy: [{ lastName: 'asc' }, { firstName: 'asc' }],
-      take: options.limit ?? 50,
-    });
+        orderBy: [{ lastName: 'asc' }, { firstName: 'asc' }, { id: 'asc' }],
+        skip: options.offset ?? 0,
+        take: options.limit ?? 50,
+      }),
+      this.prisma.client.person.count({ where }),
+    ]);
+    return { people, total };
   }
 
   async findByIdForWard(wardId: string, personId: string): Promise<PersonDetail | null> {
@@ -88,16 +121,15 @@ export class PersonRepository {
         },
         relationshipsFrom: {
           where: { archivedAt: null },
-          include: { relatedPerson: { select: { firstName: true, lastName: true, preferredName: true } } },
+          include: {
+            relatedPerson: { select: { firstName: true, lastName: true, preferredName: true } },
+          },
         },
       },
     });
   }
 
-  async listDisplayNamesForWard(
-    wardId: string,
-    personIds: string[],
-  ): Promise<Map<string, string>> {
+  async listDisplayNamesForWard(wardId: string, personIds: string[]): Promise<Map<string, string>> {
     const uniqueIds = [...new Set(personIds)];
     if (uniqueIds.length === 0) {
       return new Map();
@@ -108,12 +140,7 @@ export class PersonRepository {
       select: { id: true, firstName: true, lastName: true, preferredName: true },
     });
 
-    return new Map(
-      rows.map((person) => [
-        person.id,
-        person.preferredName ?? `${person.firstName} ${person.lastName}`,
-      ]),
-    );
+    return new Map(rows.map((person) => [person.id, personDisplayName(person)]));
   }
 
   async create(input: CreatePersonInput): Promise<Person> {

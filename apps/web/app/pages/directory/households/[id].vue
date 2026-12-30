@@ -21,6 +21,9 @@ const actionError = ref<string | null>(null);
 const editName = ref('');
 const editAddressLine1 = ref('');
 const editCity = ref('');
+const editState = ref('');
+const editPostalCode = ref('');
+const successMessage = ref<string | null>(null);
 
 async function load(): Promise<void> {
   pageState.value = { kind: 'loading' };
@@ -30,6 +33,8 @@ async function load(): Promise<void> {
     editName.value = household.name;
     editAddressLine1.value = household.addressLine1 ?? '';
     editCity.value = household.city ?? '';
+    editState.value = household.state ?? '';
+    editPostalCode.value = household.postalCode ?? '';
   } catch (error) {
     pageState.value = {
       kind: 'error',
@@ -44,13 +49,17 @@ onMounted(async () => {
 
 async function saveBasicInfo(): Promise<void> {
   actionError.value = null;
+  successMessage.value = null;
   try {
     const household = await client.updateHousehold(householdId, {
       name: editName.value,
-      addressLine1: editAddressLine1.value || undefined,
-      city: editCity.value || undefined,
+      addressLine1: editAddressLine1.value || null,
+      city: editCity.value || null,
+      state: editState.value || null,
+      postalCode: editPostalCode.value || null,
     });
     pageState.value = { kind: 'loaded', household };
+    successMessage.value = 'Household saved.';
   } catch (error) {
     actionError.value = apiErrorMessage(error, 'Unable to save household.');
   }
@@ -63,6 +72,17 @@ async function archiveHousehold(): Promise<void> {
     await load();
   } catch (error) {
     actionError.value = apiErrorMessage(error, 'Unable to archive household.');
+  }
+}
+
+async function restoreHousehold(): Promise<void> {
+  actionError.value = null;
+  successMessage.value = null;
+  try {
+    await client.restoreHousehold(householdId);
+    await load();
+  } catch (error) {
+    actionError.value = apiErrorMessage(error, 'Unable to mark the household active.');
   }
 }
 </script>
@@ -81,6 +101,7 @@ async function archiveHousehold(): Promise<void> {
       </header>
 
       <p v-if="actionError" role="alert" class="household-page__error">{{ actionError }}</p>
+      <UiAlertBanner v-if="successMessage" tone="success">{{ successMessage }}</UiAlertBanner>
       <UiAlertBanner v-if="!canEdit" tone="info">You can view this household but your role can’t change it.</UiAlertBanner>
 
       <section aria-labelledby="household-info-heading">
@@ -96,11 +117,18 @@ async function archiveHousehold(): Promise<void> {
           <label for="edit-city">City</label>
           <input id="edit-city" v-model="editCity" type="text" />
 
+          <label for="edit-state">State</label>
+          <input id="edit-state" v-model="editState" type="text" />
+
+          <label for="edit-postal-code">Postal code</label>
+          <input id="edit-postal-code" v-model="editPostalCode" type="text" />
+
           <button v-if="canEdit" type="submit">Save</button>
           </fieldset>
         </form>
 
         <button v-if="canEdit && pageState.household.isActive" type="button" @click="archiveHousehold">Mark inactive</button>
+        <button v-else-if="canEdit" type="button" @click="restoreHousehold">Mark active</button>
       </section>
 
       <section aria-labelledby="members-heading">
@@ -108,7 +136,7 @@ async function archiveHousehold(): Promise<void> {
         <ul class="household-page__list">
           <li v-for="member in pageState.household.members" :key="member.personId">
             <NuxtLink :to="`/directory/people/${member.personId}`">{{ member.displayName }}</NuxtLink>
-            ({{ member.householdRole }})
+            ({{ householdRoleLabel(member.householdRole) }})
             <span v-if="member.isMinor" class="household-page__tag household-page__tag--minor">Minor</span>
           </li>
           <li v-if="pageState.household.members.length === 0">No current members. Add members from a person's page.</li>

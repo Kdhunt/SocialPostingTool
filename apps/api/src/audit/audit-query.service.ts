@@ -10,7 +10,7 @@ export class AuditQueryService {
   async list(wardId: string, query: AuditSearchQuery): Promise<AuditListResponse> {
     const limit = query.limit ?? 50;
     const where: Prisma.AuditEventWhereInput = { wardId };
-    if (query.action) where.action = query.action;
+    if (query.action) where.action = { contains: query.action.trim(), mode: 'insensitive' };
     if (query.entityType) where.entityType = query.entityType;
 
     const events = await this.prisma.client.auditEvent.findMany({

@@ -1,13 +1,14 @@
 <script setup lang="ts">
 definePageMeta({ layout: 'authenticated' });
 
+import { personDisplayName } from '@ward-comms/domain';
 import type { PersonSummaryDto } from '@ward-comms/validation';
 
 type ListState =
   | { kind: 'loading' }
   | { kind: 'error'; message: string }
   | { kind: 'empty' }
-  | { kind: 'loaded'; people: PersonSummaryDto[] };
+  | { kind: 'loaded'; people: PersonSummaryDto[]; total: number };
 
 const client = useApiClient();
 const { canUseArea } = useAppNavigation();
@@ -15,20 +16,36 @@ const { canUseArea } = useAppNavigation();
 const query = ref('');
 const includeInactive = ref(false);
 const listState = ref<ListState>({ kind: 'loading' });
+/** What the list on screen was searched for, so "Show more" continues the same search. */
+const shown = ref({ query: undefined as string | undefined, includeInactive: false });
+const loadingMore = ref(false);
+const moreError = ref<string | null>(null);
 
 async function search(): Promise<void> {
   listState.value = { kind: 'loading' };
   try {
-    const { people } = await client.searchPeople({
-      query: query.value || undefined,
-      includeInactive: includeInactive.value,
-    });
-    listState.value = people.length === 0 ? { kind: 'empty' } : { kind: 'loaded', people };
+    shown.value = { query: query.value || undefined, includeInactive: includeInactive.value };
+    const { people, total } = await client.searchPeople(shown.value);
+    listState.value = people.length === 0 ? { kind: 'empty' } : { kind: 'loaded', people, total };
   } catch (error) {
     listState.value = {
       kind: 'error',
       message: apiErrorMessage(error, 'Unable to load the directory.'),
     };
+  }
+}
+
+async function showMore(): Promise<void> {
+  if (listState.value.kind !== 'loaded') return;
+  loadingMore.value = true;
+  moreError.value = null;
+  try {
+    const { people, total } = await client.searchPeople({ ...shown.value, offset: listState.value.people.length });
+    listState.value = { kind: 'loaded', people: [...listState.value.people, ...people], total };
+  } catch (error) {
+    moreError.value = apiErrorMessage(error, 'Unable to load more people.');
+  } finally {
+    loadingMore.value = false;
   }
 }
 
@@ -74,12 +91,16 @@ onMounted(async () => {
       </template>
     </UiEmptyState>
 
-    <ul v-else class="results">
+    <template v-else>
+    <p role="status" class="results__count">
+      Showing {{ listState.people.length }} of {{ listState.total }} {{ listState.total === 1 ? 'person' : 'people' }}
+    </p>
+    <ul class="results">
       <li v-for="person in listState.people" :key="person.id">
         <UiListCard>
           <template #title>
             <NuxtLink :to="`/directory/people/${person.id}`" class="results__link">
-              {{ person.preferredName ?? `${person.firstName} ${person.lastName}` }}
+              {{ personDisplayName(person) }}
             </NuxtLink>
           </template>
           <template #meta>
@@ -92,6 +113,13 @@ onMounted(async () => {
         </UiListCard>
       </li>
     </ul>
+    <UiAlertBanner v-if="moreError">{{ moreError }}</UiAlertBanner>
+    <div v-if="listState.people.length < listState.total">
+      <UiAppButton variant="secondary" type="button" :disabled="loadingMore" @click="showMore">
+        {{ loadingMore ? 'Loading…' : 'Show more people' }}
+      </UiAppButton>
+    </div>
+    </template>
   </div>
 </template>
 
@@ -117,6 +145,11 @@ onMounted(async () => {
   font-size: 0.9375rem;
   color: var(--color-text-muted);
   padding-bottom: 0.625rem;
+}
+
+.results__count {
+  color: var(--color-text-muted);
+  margin: 0;
 }
 
 .results {

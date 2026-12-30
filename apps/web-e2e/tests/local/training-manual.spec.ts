@@ -222,7 +222,7 @@ test.describe('Training manual', () => {
       await approver.getByRole('button', { name: 'Send now' }).click();
       await status(approver, 'Sent');
       await expect(
-        approver.getByRole('button', { name: /Batch .* — (Completed|Partial failure)/ }),
+        approver.getByRole('button', { name: /Batch .* — (Completed|Some not delivered)/ }),
       ).toBeVisible();
       await shot(approver, '25-campaign-sent-results');
     } finally {

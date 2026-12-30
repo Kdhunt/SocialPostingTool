@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
 import { navigateTo } from '#imports';
+import QRCode from 'qrcode';
 import type { TotpEnrollmentResponse, TotpStatusResponse } from '@ward-comms/validation';
 import { useApiClient } from '~/composables/useApiClient';
 import { useAuth } from '~/composables/useAuth';
@@ -12,6 +13,8 @@ const { state: authState, refreshSession } = useAuth();
 
 const status = ref<TotpStatusResponse | undefined>(undefined);
 const enrollment = ref<TotpEnrollmentResponse | null>(null);
+/** SVG made on this device; the setup key never leaves the page. */
+const qrCode = ref('');
 const confirmCode = ref('');
 const disablePassword = ref('');
 const disableCode = ref('');
@@ -39,7 +42,9 @@ async function startEnrollment(): Promise<void> {
   successMessage.value = null;
   submitting.value = true;
   try {
-    enrollment.value = await client.beginTotpEnrollment();
+    const next = await client.beginTotpEnrollment();
+    qrCode.value = await QRCode.toString(next.otpauthUrl, { type: 'svg', margin: 2, errorCorrectionLevel: 'M' });
+    enrollment.value = next;
   } catch (error) {
     actionError.value = apiErrorMessage(error, 'Unable to start two-factor setup.');
   } finally {
@@ -58,7 +63,7 @@ async function confirmEnrollment(): Promise<void> {
     successMessage.value = 'Two-factor authentication is enabled. Sign in again to continue.';
     await refreshSession();
     if (authState.value.kind === 'anonymous') {
-      await navigateTo('/login');
+      await navigateTo('/login?notice=two-factor-on');
     }
   } catch (error) {
     actionError.value = apiErrorMessage(error, 'Unable to confirm two-factor setup.');
@@ -78,7 +83,7 @@ async function disableTwoFactor(): Promise<void> {
     successMessage.value = 'Two-factor authentication is disabled. Sign in again to continue.';
     await refreshSession();
     if (authState.value.kind === 'anonymous') {
-      await navigateTo('/login');
+      await navigateTo('/login?notice=two-factor-off');
     } else {
       await loadStatus();
     }
@@ -120,6 +125,9 @@ async function disableTwoFactor(): Promise<void> {
       <p class="security-section__hint">
         Scan the QR code in your authenticator app, or enter the setup key manually.
       </p>
+
+      <!-- eslint-disable-next-line vue/no-v-html -- QR library output (path data only) -->
+      <div class="security-section__qr" role="img" aria-label="QR code for your authenticator app" v-html="qrCode" />
 
       <p class="security-section__secret">
         <span class="security-section__secret-label">Setup key:</span>
@@ -185,6 +193,12 @@ async function disableTwoFactor(): Promise<void> {
 </template>
 
 <style scoped>
+.security-section__qr {
+  background: #fff;
+  height: 12rem;
+  width: 12rem;
+}
+
 .security-section {
   margin-top: var(--space-6);
   display: flex;

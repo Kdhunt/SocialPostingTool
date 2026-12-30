@@ -1,6 +1,7 @@
 import type {
   CampaignStatusDto,
   CommunicationChannel,
+  DeliveryBatchDetailDto,
   DeliveryBatchStatusDto,
   DeliveryRecipientStatusDto,
   OverlapResolutionStrategyDto,
@@ -33,7 +34,7 @@ const DELIVERY_BATCH_STATUS_LABELS: Record<DeliveryBatchStatusDto, string> = {
   Pending: 'Pending',
   Running: 'Sending',
   Completed: 'Completed',
-  PartialFailure: 'Partial failure',
+  PartialFailure: 'Some not delivered',
   Failed: 'Failed',
 };
 
@@ -43,13 +44,14 @@ const DELIVERY_RECIPIENT_STATUS_LABELS: Record<DeliveryRecipientStatusDto, strin
   Sending: 'Sending',
   Sent: 'Sent',
   Retrying: 'Retrying',
-  DeadLettered: 'Dead lettered',
+  DeadLettered: 'Not delivered',
   Skipped: 'Skipped',
 };
 
 const SKIP_REASON_LABELS: Record<string, string> = {
   no_contact_method: 'No matching contact method',
   no_consent: 'Consent not granted',
+  shared_contact: 'Shares an address or number with someone who gets this message',
 };
 
 export function campaignStatusLabel(status: CampaignStatusDto): string {
@@ -80,4 +82,22 @@ export function deliveryRecipientStatusLabel(status: DeliveryRecipientStatusDto)
 
 export function skipReasonLabel(reason: string): string {
   return SKIP_REASON_LABELS[reason] ?? reason.replaceAll('_', ' ');
+}
+
+/**
+ * Why the latest attempt failed, for someone who can do something about it.
+ * Nothing once the message has gone out.
+ */
+export function deliveryFailureReason(recipient: DeliveryBatchDetailDto['recipients'][number]): string | null {
+  const last = recipient.attempts.at(-1);
+  if (recipient.status === 'Sent' || !last?.errorMessage) return null;
+  if (recipient.channel === 'FacebookPage' && last.errorCode === 'unauthorized') {
+    return `Facebook no longer accepts this unit’s access. Connect the Page again, then try again. (${last.errorMessage})`;
+  }
+  return last.errorMessage;
+}
+
+/** A household role as people say it. */
+export function householdRoleLabel(role: 'Head' | 'Member'): string {
+  return role === 'Head' ? 'Head of household' : 'Member';
 }

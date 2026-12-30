@@ -20,6 +20,19 @@ export class AudienceMemberRepository {
     return rows.map((row) => row.personId);
   }
 
+  /**
+   * Who a message to this audience can reach: people marked inactive (moved,
+   * passed away) keep their membership for history but are never sent to.
+   */
+  async listActivePersonIds(audienceGroupId: string): Promise<string[]> {
+    const rows = await this.prisma.client.audienceGroupMember.findMany({
+      where: { audienceGroupId, person: { archivedAt: null } },
+      select: { personId: true },
+      orderBy: { createdAt: 'asc' },
+    });
+    return rows.map((row) => row.personId);
+  }
+
   async add(
     audienceGroupId: string,
     personId: string,

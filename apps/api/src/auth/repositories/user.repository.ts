@@ -7,6 +7,15 @@ export interface UserPermissions {
   permissionKeys: string[];
 }
 
+export const WARD_ADMIN_ROLE = 'WardAdmin';
+export const ONLY_ADMINISTRATOR_MESSAGE =
+  'This is the unit’s only administrator, and without one nobody could manage it. Make someone else an administrator first.';
+
+/** Prisma's case-insensitive match treats _ and % as wildcards, so its results are compared again here. */
+function sameUsername(a: string, b: string): boolean {
+  return a.toLowerCase() === b.toLowerCase();
+}
+
 /**
  * Prisma-backed repository for ApplicationUser. Contains no authorization
  * or authentication *decisions* — those live in AuthService and
@@ -22,10 +31,33 @@ export class UserRepository {
   }
 
   /** Looks up an active (not archived) user by username inside one unit. */
+  /**
+   * Phones capitalize the first letter of what people type, so "Jane.doe"
+   * finds jane.doe. An exact match always wins, and when older accounts differ
+   * only by capitals nobody is guessed.
+   */
   async findActiveByUsernameInUnit(unitId: string, username: string): Promise<ApplicationUser | null> {
-    return this.prisma.client.applicationUser.findFirst({
-      where: { username, archivedAt: null, wardId: unitId, ward: { archivedAt: null } },
+    const typed = username.trim();
+    const matches = await this.prisma.client.applicationUser.findMany({
+      where: {
+        username: { equals: typed, mode: 'insensitive' },
+        archivedAt: null,
+        wardId: unitId,
+        ward: { archivedAt: null },
+      },
     });
+    const candidates = matches.filter((user) => sameUsername(user.username, typed));
+    const exact = candidates.find((user) => user.username === typed);
+    return exact ?? (candidates.length === 1 ? (candidates[0] ?? null) : null);
+  }
+
+  /** True when this is the unit's only administrator who can still sign in. */
+  async isOnlyActiveAdministrator(wardId: string, userId: string): Promise<boolean> {
+    const administrators = await this.prisma.client.applicationUser.findMany({
+      where: { wardId, archivedAt: null, disabledAt: null, roles: { some: { role: { name: WARD_ADMIN_ROLE } } } },
+      select: { id: true },
+    });
+    return administrators.length === 1 && administrators[0]?.id === userId;
   }
 
   /**
@@ -179,10 +211,11 @@ export class UserRepository {
   }
 
   async isUsernameTaken(wardId: string, username: string): Promise<boolean> {
-    const existing = await this.prisma.client.applicationUser.findFirst({
-      where: { wardId, username, archivedAt: null },
+    const matches = await this.prisma.client.applicationUser.findMany({
+      where: { wardId, username: { equals: username, mode: 'insensitive' }, archivedAt: null },
+      select: { username: true },
     });
-    return existing !== null;
+    return matches.some((user) => sameUsername(user.username, username));
   }
 
   async findActiveByNormalizedEmail(email: string): Promise<ApplicationUser[]> {

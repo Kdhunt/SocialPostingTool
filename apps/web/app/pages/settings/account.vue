@@ -99,7 +99,7 @@ async function changePassword(): Promise<void> {
     passwordSuccess.value = 'Password updated. Sign in again to continue.';
     await refreshSession();
     if (authState.value.kind === 'anonymous') {
-      await navigateTo('/login');
+      await navigateTo('/login?notice=password-changed');
     }
   } catch (error) {
     const zodFields = fieldErrorsFromUnknown(error);

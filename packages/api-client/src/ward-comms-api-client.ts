@@ -187,6 +187,8 @@ export class ApiRequestError extends Error {
   constructor(
     message: string,
     readonly status: number,
+    /** What is wrong with each field, as "field: message", when the API refused the values sent. */
+    readonly issues: readonly string[] = [],
   ) {
     super(message);
     this.name = 'ApiRequestError';
@@ -244,7 +246,11 @@ export class WardCommsApiClient {
         typeof body === 'object' && body !== null && 'message' in body && typeof body.message === 'string'
           ? body.message
           : `Request failed with status ${response.status}`;
-      throw new ApiRequestError(message, response.status);
+      const issues =
+        typeof body === 'object' && body !== null && 'issues' in body && Array.isArray(body.issues)
+          ? body.issues.filter((issue): issue is string => typeof issue === 'string')
+          : [];
+      throw new ApiRequestError(message, response.status, issues);
     }
 
     return response;
@@ -626,6 +632,7 @@ export class WardCommsApiClient {
     if (query.includeInactive !== undefined) params.set('includeInactive', String(query.includeInactive));
     if (query.householdId) params.set('householdId', query.householdId);
     if (query.limit !== undefined) params.set('limit', String(query.limit));
+    if (query.offset !== undefined) params.set('offset', String(query.offset));
     const search = params.toString();
     const response = await this.request(`/directory/people${search ? `?${search}` : ''}`);
     return personListResponseSchema.parse(await response.json());
@@ -746,6 +753,10 @@ export class WardCommsApiClient {
 
   async archiveHousehold(id: string): Promise<void> {
     await this.request(`/directory/households/${id}/archive`, { method: 'POST' });
+  }
+
+  async restoreHousehold(id: string): Promise<void> {
+    await this.request(`/directory/households/${id}/restore`, { method: 'POST' });
   }
 
   // --- Audiences -----------------------------------------------------------------
@@ -995,6 +1006,14 @@ export class WardCommsApiClient {
 
   async startDeliveryBatch(campaignId: string): Promise<DeliveryBatchDetailDto> {
     const response = await this.request(`/campaigns/${campaignId}/delivery-batches`, { method: 'POST' });
+    return deliveryBatchDetailSchema.parse(await response.json());
+  }
+
+  /** Tries the recipients that were not delivered once more. */
+  async retryFailedDeliveries(campaignId: string, batchId: string): Promise<DeliveryBatchDetailDto> {
+    const response = await this.request(`/campaigns/${campaignId}/delivery-batches/${batchId}/retry-failed`, {
+      method: 'POST',
+    });
     return deliveryBatchDetailSchema.parse(await response.json());
   }
 

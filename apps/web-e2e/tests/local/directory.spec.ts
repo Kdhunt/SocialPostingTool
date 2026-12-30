@@ -255,7 +255,7 @@ test.describe('Directory as ward admin', () => {
     await expect(
       members.locator('li', { hasText: 'Dashiell Abernathy' }).getByText('Minor'),
     ).toBeVisible();
-    await expect(members.locator('li', { hasText: 'Aaron Abernathy' })).toContainText('(Head)');
+    await expect(members.locator('li', { hasText: 'Aaron Abernathy' })).toContainText('(Head of household)');
     await members.getByRole('link', { name: 'Bea Abernathy' }).click();
     await heading(page, 'Bea Abernathy');
   });
@@ -290,7 +290,7 @@ test.describe('Households as ward admin', () => {
       await expect(page.getByRole('link', { name: household.name })).toBeVisible();
     }
     await expect(page.locator('li', { hasText: 'Fictional Abernathy Family' })).toContainText(
-      '4 member(s)',
+      '4 members',
     );
     await page.getByRole('link', { name: 'Fictional Brightwater Family' }).click();
     await heading(page, 'Fictional Brightwater Family');

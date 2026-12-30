@@ -1,14 +1,20 @@
 import { z } from 'zod';
 
+/** Facebook gives every Page a number. A Page's name or web address in its place would never receive a post. */
+const facebookPageIdSchema = z
+  .string()
+  .trim()
+  .regex(/^\d{1,64}$/, 'A Facebook Page id is a number. It is on the Page under About, Page transparency.');
+
 export const connectFacebookPageRequestSchema = z.object({
-  pageId: z.string().min(1).max(64),
+  pageId: facebookPageIdSchema,
   pageAccessToken: z.string().min(1).max(4096),
   pageName: z.string().min(1).max(255).optional(),
 });
 export type ConnectFacebookPageRequest = z.infer<typeof connectFacebookPageRequestSchema>;
 
 export const chooseFacebookPageRequestSchema = z.object({
-  pageId: z.string().min(1).max(64),
+  pageId: facebookPageIdSchema,
 });
 export type ChooseFacebookPageRequest = z.infer<typeof chooseFacebookPageRequestSchema>;
 
